@@ -330,3 +330,35 @@ escribe en la UI; no es una credencial de Google y no hay gestor de contraseñas
 13. ¿El lote es 20 fijo y el último bloque absorbe el resto?
 14. ¿El personaje se usa como imagen ya hecha (sin generarlo) y las escenas de ejemplo solo como ancla de estilo, nunca de sujeto ni composición?
 15. ¿La carpeta sigue siendo el proyecto y `project.json` no guarda rutas absolutas?
+16. ¿El commit sigue Conventional Commits (§13)?
+
+## 13. Commits (Conventional Commits)
+
+Todos los commits del repositorio usan **Conventional Commits**:
+
+```text
+<tipo>(<ámbito>): <descripción>
+```
+
+Tipos permitidos: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
+`build`, `ci`, `chore`, `revert`.
+
+Ámbitos recomendados: `ui`, `plan`, `speech`, `media`, `flow`, `store`, `tools`,
+`docs`, `deps`, `repo`.
+
+Reglas:
+
+- Descripción en imperativo, minúscula y sin punto final; máximo 72 caracteres.
+- Un commit = un cambio lógico. No mezclar un refactor con un `feat` o un `fix`.
+- Cuerpo opcional: explica el porqué, no el qué.
+- `BREAKING CHANGE: ...` en el footer si rompe un contrato de §5.
+- Documentación sola → `docs`; dependencias → `chore(deps)`.
+
+Ejemplos:
+
+```text
+feat(plan): permitir escenas de ejemplo en el patrón base
+fix(flow): subir referencias antes de encender el agente
+docs: documentar instalación y créditos de flow-mcp
+chore(deps): actualizar flow-mcp
+```
