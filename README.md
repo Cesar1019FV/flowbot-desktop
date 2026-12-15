@@ -23,10 +23,29 @@ Comprueba el entorno con:
 start.bat --check
 ```
 
+## Instalación desde GitHub
+
+```bat
+git clone https://github.com/Cesar1019FV/flowbot-desktop.git
+cd flowbot-desktop
+copy .env.example .env
+start.bat
+```
+
+- **flow-mcp ya viene dentro del repo**. `start.bat` instala sus paquetes y lo
+  compila si faltan; no hay que clonarlo aparte.
+- Rellena `OPENAI_API_KEY` en `.env` (o en la pestaña **5 · Imágenes**).
+- Una sola vez, para la sesión de Google:
+
+  ```bat
+  cd flow-mcp
+  npm run login
+  ```
+
 ## Instalación (2 pasos)
 
-1. Doble clic en `start.bat`. La primera vez crea `.venv`, instala dependencias y abre la app.
-2. Pulsa **Comprobar**: todo debe salir en verde; la IA aparecerá como `AVISO` si aún no hay API key.
+1. Doble clic en `start.bat`. La primera vez crea `.venv`, instala dependencias, instala/compila `flow-mcp` y abre la app. Si falta, crea `.env` desde `.env.example`.
+2. Rellena `OPENAI_API_KEY` en ese `.env` y pulsa **Comprobar**: todo debe salir en verde. La IA aparecerá como `AVISO` si aún no hay API key.
 
 > Full installation guide (English): [GUIDE_INSTALLATION.md](GUIDE_INSTALLATION.md).
 

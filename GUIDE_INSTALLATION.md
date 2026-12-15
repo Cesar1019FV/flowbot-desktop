@@ -140,16 +140,20 @@ cookies or your personal Chrome profile.
 
 ## 9. Configure `.env`
 
-Copy `.env.example` to `.env` and fill it in:
+`start.bat` creates `.env` from `.env.example` if it is missing. Fill it in:
 
 ```
 OPENAI_BASE_URL=https://ollama.com/v1
 OPENAI_API_KEY=your-key
 OPENAI_MODEL=gemma4:31b
 
-FLOW_MCP_DIR=C:\Users\<user>\Desktop\videos_largos_automatizacion\flow-mcp
+# Optional: flow-mcp is included in this repo, so leave this commented.
+# FLOW_MCP_DIR=C:\path\to\flow-mcp
 FLOW_MCP_PORT=8787
 ```
+
+`FLOW_MCP_DIR` is optional: by default FlowBot uses the included `flow-mcp`
+folder. Only set it if you keep flow-mcp somewhere else.
 
 Optional:
 

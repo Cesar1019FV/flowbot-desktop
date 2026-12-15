@@ -46,6 +46,16 @@ where ffprobe >nul 2>nul
 if errorlevel 1 goto :ffmpeg_missing
 echo [3/5] ffmpeg and ffprobe found.
 
+rem ---------------------------------------------------------------- .env
+if not exist ".env" (
+    if exist ".env.example" (
+        copy ".env.example" ".env" >nul
+        echo [i] No habia .env: creado desde .env.example.
+        echo     Rellena OPENAI_API_KEY para usar la IA.
+        echo.
+    )
+)
+
 rem ---------------------------------------------------------------- Python env
 if not exist ".venv\Scripts\python.exe" (
     echo [4/5] Python environment not found. Creating .venv...
