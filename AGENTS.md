@@ -333,12 +333,14 @@ escribe en la UI; no es una credencial de Google y no hay gestor de contraseñas
 15. ¿La carpeta sigue siendo el proyecto y `project.json` no guarda rutas absolutas?
 16. ¿El commit sigue Conventional Commits (§13)?
 
-## 13. Commits (Conventional Commits)
+## 13. Commits (Conventional Commits, in English)
 
-Todos los commits del repositorio usan **Conventional Commits**:
+Todos los commits del repositorio usan **Conventional Commits** y se escriben en
+**inglés** (asunto y cuerpo). La interfaz y los mensajes de error siguen en
+español; los commits no.
 
 ```text
-<tipo>(<ámbito>): <descripción>
+<type>(<scope>): <description>
 ```
 
 Tipos permitidos: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
@@ -349,17 +351,17 @@ Tipos permitidos: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
 
 Reglas:
 
-- Descripción en imperativo, minúscula y sin punto final; máximo 72 caracteres.
+- Descripción en **inglés**, imperativo, minúscula y sin punto final; máximo 72 caracteres.
 - Un commit = un cambio lógico. No mezclar un refactor con un `feat` o un `fix`.
-- Cuerpo opcional: explica el porqué, no el qué.
+- Cuerpo opcional, también en inglés: explica el porqué, no el qué.
 - `BREAKING CHANGE: ...` en el footer si rompe un contrato de §5.
 - Documentación sola → `docs`; dependencias → `chore(deps)`.
 
 Ejemplos:
 
 ```text
-feat(plan): permitir escenas de ejemplo en el patrón base
-fix(flow): subir referencias antes de encender el agente
-docs: documentar instalación y créditos de flow-mcp
-chore(deps): actualizar flow-mcp
+feat(plan): use the video title as prompt and SEO context
+fix(flow): upload references before enabling the agent
+docs: document installation and flow-mcp credits
+chore(deps): update flow-mcp
 ```
