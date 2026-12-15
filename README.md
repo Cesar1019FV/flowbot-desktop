@@ -13,41 +13,88 @@ El vídeo **solo se renderiza cuando pulsas el botón**: una sola pasada con los
 ## Requisitos
 
 - Python 3.10+ (Tkinter incluido en la instalación oficial)
+- Node.js 22+ (flow-mcp lo necesita)
 - Chrome o Edge (navegador del sistema; no se descarga Chromium)
 - ffmpeg y ffprobe en el `PATH` → `winget install Gyan.FFmpeg`
 - Una API compatible con OpenAI para los prompts
 
-Comprueba el entorno con:
+## Instalación (Windows)
+
+### 1. Clonar el repositorio
+
+```bat
+git clone https://github.com/Cesar1019FV/flowbot-desktop.git
+cd flowbot-desktop
+```
+
+### 2. Arrancar
+
+```bat
+start.bat
+```
+
+La primera vez, `start.bat`:
+
+1. crea `.venv`;
+2. instala `requirements.txt`;
+3. crea `.env` desde `.env.example` si no existe;
+4. instala `flow-mcp/node_modules` si faltan;
+5. compila `flow-mcp/dist` si falta;
+6. avisa si Flow no tiene sesión de Google;
+7. abre la app.
+
+### 3. Configurar la IA
+
+Edita `.env` (o usa los campos de **5 · Imágenes**):
+
+```ini
+OPENAI_BASE_URL=https://ollama.com/v1
+OPENAI_API_KEY=tu-clave
+OPENAI_MODEL=gemma4:31b
+```
+
+El orden de prioridad es `.env` → `settings.json` → `src/config.py`.
+
+### 4. Iniciar sesión en Flow (una sola vez)
+
+```bat
+cd flow-mcp
+npm run login
+```
+
+Se abre Chrome con el perfil propio de flow-mcp. Inicia sesión con tu cuenta de
+Google y abre un proyecto. La sesión queda en
+`%USERPROFILE%\.flow-mcp\chrome-profile`; no se guarda ninguna contraseña.
+
+### 5. Comprobar
 
 ```bat
 start.bat --check
 ```
 
-## Instalación desde GitHub
+Todo debe salir `[OK]`. La IA aparecerá como `AVISO` si aún no has puesto la
+API key.
+
+> Guía completa en inglés: [GUIDE_INSTALLATION.md](GUIDE_INSTALLATION.md).
+
+### Instalación manual (opcional)
+
+Si prefieres no usar `start.bat`:
 
 ```bat
-git clone https://github.com/Cesar1019FV/flowbot-desktop.git
-cd flowbot-desktop
-copy .env.example .env
-start.bat
+py -3 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+cd flow-mcp
+npm install
+npm run build
+npm run login
+cd ..
+.venv\Scripts\python src\app.py
 ```
 
-- **flow-mcp ya viene dentro del repo**. `start.bat` instala sus paquetes y lo
-  compila si faltan; no hay que clonarlo aparte.
-- Rellena `OPENAI_API_KEY` en `.env` (o en la pestaña **5 · Imágenes**).
-- Una sola vez, para la sesión de Google:
+`requirements-align.txt` es opcional: instala WhisperX para alinear las palabras
+con más precisión. La app funciona sin él.
 
-  ```bat
-  cd flow-mcp
-  npm run login
-  ```
-
-## Instalación (2 pasos)
-
-1. Doble clic en `start.bat`. La primera vez crea `.venv`, instala dependencias, instala/compila `flow-mcp` y abre la app. Si falta, crea `.env` desde `.env.example`.
-2. Rellena `OPENAI_API_KEY` en ese `.env` y pulsa **Comprobar**: todo debe salir en verde. La IA aparecerá como `AVISO` si aún no hay API key.
-
-> Full installation guide (English): [GUIDE_INSTALLATION.md](GUIDE_INSTALLATION.md).
 
 ## La ventana, en 6 pasos
 
@@ -170,8 +217,9 @@ Si no hay key o el modelo falla, la generación se detiene con un error y puedes
 ## Conectar Flow con flow-mcp
 
 FlowBot ya no automatiza la interfaz de Flow con Playwright: usa **flow-mcp**
-(Node) por su API local. **flow-mcp viene incluido en este repositorio**; no
-hace falta clonarlo. `start.bat` ejecuta `npm install` y `npm run build` si
+(Node) por su API local. **flow-mcp viene incluido en este repositorio**, creado
+por [GTAI-1](https://github.com/GTAI-1/flow-mcp) y publicado con licencia ISC.
+No hace falta clonarlo: `start.bat` ejecuta `npm install` y `npm run build` si
 faltan. Guía completa:
 [`docs/FLOW_MCP_SETUP.md`](docs/FLOW_MCP_SETUP.md) y procedencia del código en
 [`docs/flow-mcp-upstream.md`](docs/flow-mcp-upstream.md).
@@ -278,3 +326,18 @@ Detalle de reglas y fronteras en `AGENTS.md`.
 ## Aviso
 
 Automatizar Flow puede ir contra los términos de servicio de Google y exponer la cuenta. Usa una cuenta secundaria y respeta los créditos. La app no guarda tu contraseña de Google: la sesión vive en el perfil de flow-mcp (`%USERPROFILE%\.flow-mcp\chrome-profile`).
+
+## Créditos
+
+- **flow-mcp** — creado por [GTAI-1](https://github.com/GTAI-1/flow-mcp) y
+  publicado con licencia ISC. Es la pieza que maneja Chrome y Google Flow por su
+  API local. Se incluye en `flow-mcp/` con un parche local para el modo agente
+  (`docs/flow-mcp-agent-mode.patch`); el mérito del proyecto original es de su
+  autor. Procedencia y actualización: `docs/flow-mcp-upstream.md`.
+- **faster-whisper / CTranslate2** — transcripción local.
+- **WhisperX** — alineación opcional de palabras (wav2vec2).
+- **ffmpeg / ffprobe** — audio, render y montaje.
+- **OpenAI SDK** — cliente de cualquier API compatible con OpenAI.
+- **Google Flow** — generación de las imágenes.
+
+Gracias a todos ellos por las herramientas que hacen posible FlowBot.
