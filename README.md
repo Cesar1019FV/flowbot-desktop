@@ -100,12 +100,12 @@ con más precisión. La app funciona sin él.
 
 | Pestaña | Qué hace |
 |---|---|
-| **1 · Audio** | Eliges el **archivo de audio** (lo que se escucha y se transcribe) y la **carpeta del proyecto** (donde se guardan guion, imágenes y vídeo). Ajustas idioma, modelo Whisper, FPS, formato y los rangos de duración de cada imagen. |
+| **1 · Audio** | Eliges el **archivo de audio** (lo que se escucha y se transcribe), la **carpeta del proyecto** (donde se guardan guion, imágenes y vídeo) y el **título del vídeo** (opcional, contexto para prompts y SEO). Ajustas idioma, modelo Whisper, FPS, formato y los rangos de duración de cada imagen. |
 | **2 · Referencia** | Opcional: eliges una **imagen del personaje** (identidad, no se regenera) y **3-5 escenas de ejemplo** del estilo. La IA las analiza juntas para escribir el **patrón base** (rasgos, técnica, paleta, luz) y los **prompts en inglés**. Se copian a la carpeta del proyecto (`reference.<ext>` y `styles/style-NN.<ext>`). Incluye **Probar visión** para comprobar que el modelo las ve. |
 | **3 · Guion** | Tabla de imágenes con tipo, motivo, inicio, fin y duración exacta en frames. Revisa que cada fila cuente una idea; puedes rehacer el guion con IA sin volver a transcribir. |
-| **4 · Prompts** | Genera un **patrón base** desde la referencia y un **prompt en inglés por escena**. Dos pestañas: **Por escena** (texto, tipo, motivo y prompt; edita uno a mano o regenéralo con IA) y **Bloques** (20 escenas con la instrucción de Flow, con *Copiar* y *Exportar*). Los prompts sin cambios se reutilizan: regenerar solo reescribe lo que cambió. |
+| **4 · Prompts** | Genera un **patrón base** desde la referencia y un **prompt en inglés por escena**. Dos pestañas: **Por escena** (texto, tipo, motivo y prompt; edita uno a mano o regenéralo con IA) y **Bloques** (20 escenas con la instrucción de Flow, con *Copiar* y *Exportar*). El **título del vídeo** de la pestaña 1 se usa como contexto temático; nunca se escribe dentro de la imagen. Los prompts sin cambios se reutilizan: regenerar solo reescribe lo que cambió. |
 | **5 · Imágenes** | Proveedor OpenAI, lote fijo de 20 y **Generar en Flow**. |
-| **6 · Salida** | **Crear ZIP**, **Obtener vídeo con audio** (solo al pulsarlo) y **Generar SEO**. |
+| **6 · Salida** | **Crear ZIP**, **Obtener vídeo con audio** (solo al pulsarlo) y **Generar SEO**. El SEO usa el título del vídeo como enfoque. |
 
 Detalles que conviene saber:
 

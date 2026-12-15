@@ -273,6 +273,12 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("visual metaphors", text)
         self.assertIn("Never copy the narration", text)
 
+    def test_prompts_system_mentions_the_working_title(self) -> None:
+        text = " ".join(prompts.PROMPTS_SYSTEM.split())
+        self.assertIn("video_title", text)
+        self.assertIn("thematic north star", text)
+        self.assertIn("Never render the title as on-image text", text)
+
     def test_base_pattern_system_uses_the_host_and_guest_format(self) -> None:
         text = " ".join(prompts.BASE_PATTERN_SYSTEM.split())
         self.assertIn("Recurring host character", text)
@@ -536,6 +542,20 @@ class StyleImagesTest(unittest.TestCase):
 
 
 class PayloadWindowTest(unittest.TestCase):
+    def test_batch_payload_carries_the_working_title(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, count=2)
+            project.video_title = "Why do cats purr?"
+            llm = PayloadFakeLLM()
+
+            prompts.generate(project, Transcript("es", 6, [], "x"), llm)
+
+            batches = [payload for payload in llm.payloads if "slots" in payload]
+            self.assertTrue(batches)
+            self.assertTrue(
+                all(payload.get("video_title") == "Why do cats purr?" for payload in batches)
+            )
+
     def test_context_before_and_after_around_the_batch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp, count=45)
@@ -630,6 +650,22 @@ class ReuseTest(unittest.TestCase):
                 ["s001", "s002", "s003"],
             )
 
+    def test_changing_the_title_regenerates_prompts_but_not_the_base(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, count=3)
+            transcript = Transcript("es", 9, [], "x")
+            llm = CountingLLM()
+            self._run(project, transcript, llm)
+            calls = llm.batches
+
+            project.video_title = "Un título nuevo"
+            prompts.generate(project, transcript, llm)
+
+            self.assertEqual(llm.batches, calls + 1)
+            self.assertEqual(
+                llm.payloads[-1].get("video_title"), "Un título nuevo"
+            )
+
 
 class CleanSceneTest(unittest.TestCase):
     def test_removes_ids_and_aspect(self) -> None:
@@ -648,7 +684,31 @@ class CleanSceneTest(unittest.TestCase):
         self.assertLessEqual(len(prompts._clean_scene(long).split()), 120)
 
 
+class SeoFakeLLM:
+    name = "openai"
+
+    def __init__(self) -> None:
+        self.payloads: list[dict] = []
+
+    def json(self, system: str, user: str, image=None):
+        self.payloads.append(json.loads(user))
+        return {"title": "T", "description": "D", "keywords": "k"}
+
+    def text(self, system: str, user: str, image=None) -> str:
+        return ""
+
+
 class SeoTest(unittest.TestCase):
+    def test_seo_payload_carries_the_working_title(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, count=2)
+            project.video_title = "Título de trabajo"
+            llm = SeoFakeLLM()
+
+            prompts.generate_seo(project, Transcript("es", 6, [], "x"), llm)
+
+            self.assertEqual(llm.payloads[0].get("working_title"), "Título de trabajo")
+
     def test_keywords_never_exceed_limit(self) -> None:
         raw = ", ".join(f"palabra numero {index}" for index in range(200))
         result = prompts.enforce_keywords(raw)

@@ -25,6 +25,7 @@ DEFAULTS: dict[str, Any] = {
     "input": {
         "audio": "",
         "work_dir": str(Path.home() / "Videos" / "FlowBot"),
+        "title": "",
         "language": "",
         "whisper": config.DEFAULT_WHISPER_MODEL,
         "fps": str(config.DEFAULT_FPS),

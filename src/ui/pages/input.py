@@ -108,6 +108,25 @@ class InputPage(ttk.Frame):
             wraplength=430,
             justify="left",
         ).pack(anchor="w", pady=(2, 10))
+
+        title_row = ttk.Frame(source)
+        title_row.pack(fill="x", pady=(0, 2))
+        ttk.Label(title_row, text="Título", width=9).pack(side="left")
+        self.video_title = tk.StringVar()
+        ttk.Entry(title_row, textvariable=self.video_title).pack(
+            side="left", fill="x", expand=True
+        )
+        ttk.Label(
+            source,
+            text=(
+                "Opcional. Contexto para los prompts y el SEO; no se escribe dentro "
+                "de la imagen."
+            ),
+            style="Muted.TLabel",
+            wraplength=430,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 10))
+
         ttk.Label(
             source,
             text=(
@@ -257,6 +276,7 @@ class InputPage(ttk.Frame):
         project = Project(
             work_dir=output,
             input_path=audio,
+            video_title=self.video_title.get().strip(),
             language=self._language_code(),
             fps=float(self.fps.get()),
             aspect=self.aspect.get(),
@@ -351,6 +371,7 @@ class InputPage(ttk.Frame):
         return {
             "audio": self.audio.get(),
             "work_dir": self.out.get(),
+            "title": self.video_title.get(),
             "language": self._language_code(),
             "whisper": self._whisper_id(),
             "fps": self.fps.get(),
@@ -365,6 +386,7 @@ class InputPage(ttk.Frame):
         try:
             self.audio.set(str(data.get("audio", "")))
             self.out.set(str(data.get("work_dir", "")) or str(DEFAULT_OUTPUT))
+            self.video_title.set(str(data.get("title", "")))
             self._set_language(str(data.get("language", "")))
             self._set_whisper(str(data.get("whisper", "")))
             self.fps.set(str(data.get("fps", config.DEFAULT_FPS)))
@@ -386,6 +408,7 @@ class InputPage(ttk.Frame):
         try:
             self.audio.set(str(project.input_path))
             self.out.set(str(project.work_dir))
+            self.video_title.set(project.video_title)
             self._set_language(project.language)
             self._set_whisper(project.whisper_model)
             self.fps.set(f"{project.fps:g}")

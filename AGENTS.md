@@ -192,6 +192,7 @@ Añadir un tipo de evento exige: emitirlo en `src/runner.py`, manejarlo en `src/
 | Modo agente (toggle encendido) | `flow-mcp/src/flow.ts` + `docs/flow-mcp-agent-mode.patch` (`npm run build`) |
 | Cambiar los rangos de duración por tramo | `src/plan/models.default_zones` y la pestaña Audio |
 | Cambiar las reglas del guion (ritmo, listas, cifras, nombres) | `src/plan/beats.py` (`BEATS_SYSTEM`) |
+| Cambiar el título del vídeo como contexto | pestaña 1 + `src/plan/prompts.py` (`_batch_payload`, `PROMPTS_SYSTEM`, `_fingerprint`, `generate_seo`) |
 | Tocar el reparto en frames o la validación de cobertura | `src/plan/timeline.py` (`from_beats`, `plan_timeline`) |
 | Cambiar el ritmo de respaldo | `src/plan/rhythm.py` |
 | Cambiar cómo se usa la imagen de referencia en la IA | `src/plan/prompts.py` + `src/llm/openai_compatible.py` |

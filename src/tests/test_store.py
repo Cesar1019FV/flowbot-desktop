@@ -140,6 +140,7 @@ class StoreTest(unittest.TestCase):
             project = Project(
                 work_dir=work,
                 input_path=Path("audio.mp3"),
+                video_title="Título de prueba",
                 video_info="tono épico",
                 base_prompt="BASE PROMPT",
                 base_pattern="PATRÓN BASE",
@@ -151,6 +152,7 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(len(loaded.zones), 3)
             self.assertEqual(loaded.fps, 60.0)
             self.assertEqual(loaded.zones[0].values(), (1.0, 2.0, 3.0))
+            self.assertEqual(loaded.video_title, "Título de prueba")
             self.assertEqual(loaded.video_info, "tono épico")
             self.assertEqual(loaded.base_prompt, "BASE PROMPT")
             self.assertEqual(loaded.base_pattern, "PATRÓN BASE")

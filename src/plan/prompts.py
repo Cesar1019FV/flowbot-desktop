@@ -132,6 +132,12 @@ Each slot carries two metadata fields:
   to understand what the image must communicate; never quote or translate it
   into the prompt.
 
+A working title for the final video may be provided as `video_title`. Use it as
+the thematic north star for metaphors, continuity and tone, but the transcript is
+the source of truth. The title may be in another language: translate the meaning,
+never the words. Never render the title as on-image text, caption or title card
+unless the scene itself explicitly calls for a sign.
+
 Use `kind` to stage the shot:
 - hook: medium shot, character to camera, open gesture, one strong prop.
 - scene: wide or medium establishing shot of the place.
@@ -212,6 +218,7 @@ Reglas:
 - Título: máximo 70 caracteres, claro y atractivo, sin clickbait.
 - Descripción: entre 700 y 1100 caracteres, natural, con las palabras clave integradas.
 - Keywords: entre 10 y 18 términos separados por comas, sin repetir, máximo 500 caracteres.
+- Si se da un título de trabajo (`working_title`), conserva su enfoque pero escribe un título mejor; no lo copies literal si es débil.
 - No inventes datos que no aparezcan en la transcripción.
 
 Devuelve SOLO JSON:
@@ -319,7 +326,9 @@ def generate(
 
     base_pattern = resolve_base_pattern(project, transcript, llm, log, reference)
     project.base_pattern = base_pattern
-    fingerprints = _fingerprints(project.slots, base_pattern, project.aspect)
+    fingerprints = _fingerprints(
+        project.slots, base_pattern, project.aspect, project.video_title
+    )
     reused = _reuse_prompts(project.prompts, fingerprints)
     if reused:
         log(f"Prompts reutilizados: {len(reused)} de {len(project.slots)} escenas sin cambios.")
@@ -373,7 +382,9 @@ def regenerate_one(
     index = next(
         (position for position, item in enumerate(project.slots) if item.id == slot.id), 0
     )
-    fingerprint = _fingerprint(slot, index, project.slots, base_pattern, project.aspect)
+    fingerprint = _fingerprint(
+        slot, index, project.slots, base_pattern, project.aspect, project.video_title
+    )
 
     if llm.name == "template":
         return ImagePrompt(
@@ -589,9 +600,10 @@ def _fingerprints(
     slots: Sequence[Slot],
     base_pattern: str,
     aspect: str,
+    video_title: str = "",
 ) -> dict[str, str]:
     return {
-        slot.id: _fingerprint(slot, index, slots, base_pattern, aspect)
+        slot.id: _fingerprint(slot, index, slots, base_pattern, aspect, video_title)
         for index, slot in enumerate(slots)
     }
 
@@ -602,6 +614,7 @@ def _fingerprint(
     slots: Sequence[Slot],
     base_pattern: str,
     aspect: str,
+    video_title: str = "",
 ) -> str:
     around = " ".join(
         item.text for item in slots[max(0, index - 2) : index + 3]
@@ -609,6 +622,10 @@ def _fingerprint(
     raw = "|".join(
         (base_pattern, aspect, slot.id, slot.kind, slot.text, around)
     )
+    # El título solo entra si existe: los proyectos sin título conservan su huella.
+    title = str(video_title or "").strip()
+    if title:
+        raw = f"{raw}|{title}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -666,6 +683,9 @@ def generate_seo(
         "language": LANGUAGES.get(project.language, "el mismo idioma que la transcripción"),
         "transcript": transcript.text[:MAX_STORY_CHARS],
     }
+    title = project.video_title.strip()
+    if title:
+        payload["working_title"] = title
     try:
         data = llm.json(SEO_SYSTEM, json.dumps(payload, ensure_ascii=False))
     except LLMError as exc:
@@ -872,6 +892,9 @@ def _batch_payload(
     tone = project.video_info.strip()
     if tone:
         payload["tone"] = tone
+    title = project.video_title.strip()
+    if title:
+        payload["video_title"] = title
     return payload
 
 

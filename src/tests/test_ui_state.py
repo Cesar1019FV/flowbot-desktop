@@ -13,6 +13,7 @@ class UiStateTest(unittest.TestCase):
 
         self.assertEqual(data["input"]["fps"], "60")
         self.assertEqual(data["input"]["zones"], ["1–3", "1–5", "3–5"])
+        self.assertEqual(data["input"]["title"], "")
         self.assertEqual(data["reference"]["image"], "")
         self.assertEqual(data["images"]["provider"], "openai")
 

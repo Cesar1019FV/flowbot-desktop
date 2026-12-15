@@ -304,6 +304,7 @@ class Project:
     provider: str = "openai"
     llm_model: str = ""
     style: str = ""
+    video_title: str = ""
     video_info: str = ""
     base_prompt: str = ""
     base_pattern: str = ""
@@ -372,7 +373,7 @@ class Project:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "version": 8,
+            "version": 9,
             "input_path": self._store_path(self.input_path),
             "reference_image": self._store_path(self.reference_image),
             "style_images": [self._store_path(path) for path in self.style_images],
@@ -385,6 +386,7 @@ class Project:
             "provider": self.provider,
             "llm_model": self.llm_model,
             "style": self.style,
+            "video_title": self.video_title,
             "video_info": self.video_info,
             "base_prompt": self.base_prompt,
             "base_pattern": self.base_pattern,
@@ -426,6 +428,7 @@ class Project:
             provider=provider,
             llm_model=str(data.get("llm_model", "")),
             style=str(data.get("style", "")),
+            video_title=str(data.get("video_title", "")),
             video_info=str(data.get("video_info", "")),
             base_prompt=str(data.get("base_prompt", "")),
             base_pattern=str(data.get("base_pattern", "")),
