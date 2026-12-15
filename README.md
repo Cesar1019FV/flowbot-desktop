@@ -1,0 +1,261 @@
+# FlowBot
+
+Convierte un **archivo de audio** en un vídeo de imágenes sincronizadas:
+
+1. transcribe el audio con timestamps por palabra (Whisper local),
+2. corta el audio en imágenes con IA (una idea por imagen) y duración exacta en frames,
+3. genera un **prompt en inglés** por imagen con IA (cualquier API compatible con OpenAI),
+4. genera las imágenes en **Google Flow** (automático) o te las pide por lotes (manual),
+5. exporta **ZIP**, monta el **vídeo con el audio** y redacta **descripción + keywords SEO**.
+
+El vídeo **solo se renderiza cuando pulsas el botón**: una sola pasada con los frames exactos del guion y el audio.
+
+## Requisitos
+
+- Python 3.10+ (Tkinter incluido en la instalación oficial)
+- Chrome o Edge (navegador del sistema; no se descarga Chromium)
+- ffmpeg y ffprobe en el `PATH` → `winget install Gyan.FFmpeg`
+- Una API compatible con OpenAI para los prompts
+
+Comprueba el entorno con:
+
+```bat
+start.bat --check
+```
+
+## Instalación (2 pasos)
+
+1. Doble clic en `start.bat`. La primera vez crea `.venv`, instala dependencias y abre la app.
+2. Pulsa **Comprobar**: todo debe salir en verde; la IA aparecerá como `AVISO` si aún no hay API key.
+
+> Full installation guide (English): [GUIDE_INSTALLATION.md](GUIDE_INSTALLATION.md).
+
+## La ventana, en 6 pasos
+
+| Pestaña | Qué hace |
+|---|---|
+| **1 · Audio** | Eliges el **archivo de audio** (lo que se escucha y se transcribe) y la **carpeta del proyecto** (donde se guardan guion, imágenes y vídeo). Ajustas idioma, modelo Whisper, FPS, formato y los rangos de duración de cada imagen. |
+| **2 · Referencia** | Opcional: eliges una **imagen del personaje** (identidad, no se regenera) y **3-5 escenas de ejemplo** del estilo. La IA las analiza juntas para escribir el **patrón base** (rasgos, técnica, paleta, luz) y los **prompts en inglés**. Se copian a la carpeta del proyecto (`reference.<ext>` y `styles/style-NN.<ext>`). Incluye **Probar visión** para comprobar que el modelo las ve. |
+| **3 · Guion** | Tabla de imágenes con tipo, motivo, inicio, fin y duración exacta en frames. Revisa que cada fila cuente una idea; puedes rehacer el guion con IA sin volver a transcribir. |
+| **4 · Prompts** | Genera un **patrón base** desde la referencia y un **prompt en inglés por escena**. Dos pestañas: **Por escena** (texto, tipo, motivo y prompt; edita uno a mano o regenéralo con IA) y **Bloques** (20 escenas con la instrucción de Flow, con *Copiar* y *Exportar*). Los prompts sin cambios se reutilizan: regenerar solo reescribe lo que cambió. |
+| **5 · Imágenes** | Proveedor OpenAI, lote fijo de 20 y **Generar en Flow**. |
+| **6 · Salida** | **Crear ZIP**, **Obtener vídeo con audio** (solo al pulsarlo) y **Generar SEO**. |
+
+Detalles que conviene saber:
+
+- **Audio**: es la entrada del producto; no hace falta vídeo. Se normaliza a WAV mono 16 kHz.
+- **Carpeta del proyecto**: una carpeta por vídeo. Ahí viven `project.json`, `input.<ext>`, `audio.wav`, `transcript.json`, `reference.<ext>` (personaje), `styles\style-NN.<ext>` (ejemplos), `prompts_bloque_01.txt`… (si exportas), `images/`, `video.mp4`, `images.zip` y `seo.txt`.
+- **Referencias**: el **personaje** y las **3-5 escenas de ejemplo** se envían al modelo de visión como base64 (png/jpg/jpeg/webp) en una sola llamada. La app genera un **patrón base** con los rasgos del personaje, la técnica, la paleta, la luz y el render de los ejemplos; ese patrón se repite al inicio de cada prompt. Con `FLOW_MCP_STYLE_REFS=1` el personaje (`host`) y los ejemplos (`style-1…N`) se adjuntan al agente de Flow una vez y se reutilizan con `asset:`; los ejemplos son solo ancla de estilo, nunca de sujeto ni composición.
+- **Bloques de prompts**: cada bloque cubre **20 escenas**, empieza con la instrucción para Flow y contiene una línea `s001: prompt` por imagen. El patrón base va dentro de cada línea. Con 100 imágenes salen 5 bloques; con 103, 6 (20 × 5 + 3); con 300, 15. El último bloque absorbe el resto.
+- **Prompts por escena**: la IA recibe el tipo de escena (`hook`, `list`, `number`, `question`, `contrast`…) y el motivo del corte, y elige el encuadre en consecuencia. Un prompt sin cambios se reutiliza: editar una escena solo reescribe esa escena y sus vecinas, sin volver a llamar a la IA para las demás.
+- **Formato**: los prompts terminan en `16:9 horizontal` o `9:16 vertical` según el formato del proyecto.
+- **Cantidad de escenas**: el sistema no tiene un tope fijo; hace `techo(escenas / 20)` bloques. Un vídeo de 10 min con escenas de 2–5 s son 120–300 escenas.
+- **Parar**: durante la generación de prompts, *Parar* termina el bloque de 20 en curso y se detiene; no guarda prompts parciales.
+- **Texto en la imagen**: se permite texto en inglés cuando forma parte de la escena (carteles, pantallas, etiquetas), corto y bien escrito. Nunca captions, logos, marcas, watermarks ni texto basura.
+- **FPS**: 60 por defecto (más fluido, render más lento). 30 es la alternativa rápida.
+- **Whisper**: `small` por defecto. `large-v3` es **el más potente** (lento y mucha RAM); `tiny` es el más rápido. Puedes escribir cualquier modelo de faster-whisper. La **alineación opcional con WhisperX** mejora los tiempos por palabra.
+
+Por defecto Whisper usa **CPU (int8)**, que funciona en cualquier PC (medido: 80 s de audio con `small` → ~24 s). La transcripción corre en un **proceso aparte con timeout**, así que *Parar* la cancela de verdad y un cuelgue nativo no bloquea la ventana.
+
+GPU opcional (requiere CUDA 12 + cuBLAS + cuDNN en el `PATH`):
+
+```powershell
+$env:FLOWBOT_WHISPER_DEVICE = "cuda"
+$env:FLOWBOT_WHISPER_COMPUTE = "float16"
+```
+
+Si faltan esas DLL, la app lo detecta, avisa y cae a CPU automáticamente.
+
+La primera transcripción descarga el modelo Whisper (`base` ≈145 MB, `small` ≈480 MB). Es solo una vez.
+
+### Alineación de palabras (WhisperX, opcional)
+
+La app transcribe con faster-whisper. Para ajustar el inicio y el fin de cada palabra con un modelo wav2vec2, instala WhisperX en el `.venv`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-align.txt
+```
+
+- Corre en **CPU** por defecto; `numba` acelera la alineación.
+- La primera vez descarga el modelo base (~360 MB); queda en `%USERPROFILE%\.cache\torch`.
+- Para el modelo grande: `FLOWBOT_ALIGN_MODEL=WAV2VEC2_ASR_LARGE_LV60K_960H` (más lento).
+- La app incluye `tools/nltk_data` (`punkt_tab`) para que WhisperX no dependa de la descarga de NLTK.
+- Si WhisperX no está instalado o falla, se usan los timestamps de faster-whisper y se avisa en el log.
+- `python src/app.py --check` muestra `Alineación WhisperX: instalada`.
+
+## Proyectos y memoria de la interfaz
+
+**Cada carpeta es un proyecto independiente.** Todo lo del proyecto vive dentro: `project.json`, `input.<ext>`, `audio.wav`, `transcript.json`, `reference.<ext>`, `styles/`, `images/`, `video.mp4`, `images.zip` y `seo.txt`. Puedes mover o copiar la carpeta y se abre igual, sin rutas externas.
+
+En `%LOCALAPPDATA%\FlowBot\ui.json` solo se guarda la configuración de la interfaz (audio, carpeta, idioma, Whisper, FPS, formato, rangos, referencia, proveedor, estilo, pestaña y tamaño de ventana) y la última carpeta.
+
+- Al abrir la app se carga la última carpeta si tiene `project.json`.
+- Para abrir otro proyecto: pestaña **1 · Audio** → **Carpeta** → **Elegir…**. Si tiene `project.json`, se carga solo.
+- Para crear uno nuevo: elige un audio y una carpeta vacía, y pulsa *Transcribir y planificar*.
+- Si eliges una carpeta vacía, la app descarga el proyecto actual (sin borrar nada) y avisa.
+- La **API key** no se guarda en `ui.json`; sigue en `settings.json`/`.env`.
+- No hay lista de proyectos: la carpeta manda.
+
+## El guion lo corta la IA (una idea por imagen)
+
+El reparto ya no usa listas fijas de duraciones. La IA lee las palabras con su
+reloj y decide **qué palabras van juntas** en cada imagen; el código mide esos
+grupos y corta en la pausa real. La suma de frames es exactamente la del audio,
+así que no hay desfase: cada palabra pertenece a una imagen y solo a una.
+
+Rangos objetivo (se configuran en **1 · Audio**):
+
+- 0–30 s: **1–3 s** por imagen, el gancho más rápido del vídeo.
+- 30 s–2 min: **1–5 s**, siempre ágil.
+- desde 2 min: **3–5 s**.
+
+Los rangos son un objetivo, no una jaula. La IA puede salirse cuando el texto lo
+pide: “Abraham, Isaac y Jacob” son tres imágenes de ~1 s aunque estés en el
+tramo de 3–5 s; una frase reflexiva de cierre puede llegar a 6 s. Los límites
+duros son 0,8 s (parpadeo) y 8 s (imagen muerta); el código fusiona o parte
+cualquier corte que los rompa.
+
+Reglas que aplica la IA, entre otras: una idea por imagen, una imagen por
+elemento en las enumeraciones, imagen propia para nombres propios y cifras,
+pregunta y respuesta separadas, corte antes de “pero / sin embargo”, imagen
+nueva al cambiar de escena, y nunca cortar dentro de “artículo + sustantivo”,
+“preposición + término” o un nombre compuesto.
+
+La tabla de **3 · Guion** muestra el tipo de cada imagen y el motivo del corte.
+**Rehacer guion con IA** vuelve a cortar reutilizando la transcripción (no
+espera a Whisper); si la IA falla, se usa el reparto local por pausas y ritmo.
+
+**La última imagen absorbe el silencio final** del audio. Si el audio dura
+79,67 s, las imágenes suman 79,67 s exactos y la última se marca como “cola”.
+
+Detalle técnico: la IA devuelve rangos de palabras (`from`/`to`), nunca segundos
+ni frames. Eso es lo que mantiene la sincronía perfecta con el audio.
+
+## Proveedor de IA (compatible con OpenAI)
+
+Cualquier endpoint con el SDK de OpenAI sirve (Ollama Cloud, OpenAI, un proxy…). Se configura de una de estas formas:
+
+1. **`.env`** junto a `start.bat` (recomendado). Copia `.env.example`:
+
+```ini
+OPENAI_BASE_URL=https://ollama.com/v1
+OPENAI_API_KEY=tu-clave
+OPENAI_MODEL=gemma4:31b
+```
+
+2. **Campos de la pestaña Imágenes**: se guardan en `%LOCALAPPDATA%\FlowBot\settings.json`.
+
+El orden de prioridad es: `.env` → `settings.json` → valores por defecto de `src/config.py`.
+Si no hay key o el modelo falla, la generación se detiene con un error y puedes reintentar; no se rellena con plantilla.
+
+## Conectar Flow con flow-mcp
+
+FlowBot ya no automatiza la interfaz de Flow con Playwright: usa **flow-mcp**
+(Node) por su API local. **flow-mcp viene incluido en este repositorio**; no
+hace falta clonarlo. `start.bat` ejecuta `npm install` y `npm run build` si
+faltan. Guía completa:
+[`docs/FLOW_MCP_SETUP.md`](docs/FLOW_MCP_SETUP.md) y procedencia del código en
+[`docs/flow-mcp-upstream.md`](docs/flow-mcp-upstream.md).
+
+```bat
+cd flow-mcp
+npm run login          # abre Chrome; inicia sesión y abre un proyecto
+```
+
+Para ver el panel del proyecto (sesión, créditos, trabajos):
+
+```bat
+cd flow-mcp
+npm run studio         # http://127.0.0.1:8787
+```
+
+`.env` necesita:
+
+```
+FLOW_MCP_DIR=C:\ruta\a\flow-mcp
+FLOW_MCP_PORT=8787
+```
+
+Prueba de 5 imágenes separadas (no gasta créditos):
+
+```bat
+.venv\Scripts\python tools\flow_test.py            REM proyecto de Flow nuevo
+.venv\Scripts\python tools\flow_test.py --reuse    REM usa el proyecto abierto
+.venv\Scripts\python tools\flow_test.py --clean    REM borra salidas anteriores
+```
+
+o doble clic en `tools\flow_test.bat` (deja la ventana abierta al terminar).
+
+Cada ejecución estrena proyecto de Flow: una generación que Flow siguió
+haciendo tras interrumpir la tanda anterior no puede descargarse como imagen
+nueva. Para volver a reutilizar el proyecto abierto, `FLOW_MCP_FRESH_PROJECT=0`.
+
+Las imágenes las hace el **agente de Flow** (`POST /api/agent`): escribe el guion
+y pulsa Start una vez, así que el toggle del agente se queda encendido y no se
+tocan modelo, aspecto ni x1. Eso vive en un parche local de flow-mcp
+(`docs/flow-mcp-agent-mode.patch`); al actualizar flow-mcp hay que reaplicarlo y
+reconstruir (`npm run build`).
+
+## Línea de comandos
+
+```bat
+python src/app.py                                  # interfaz
+python src/app.py --check                          # diagnóstico
+python src/runner.py <carpeta-proyecto> --step all # plan + prompts + SEO + ZIP
+python src/runner.py <carpeta-proyecto> --step video
+python src/runner.py <carpeta-proyecto> --step images
+```
+
+`all` **no** genera imágenes en Flow ni renderiza vídeo: esas dos etapas se piden aparte.
+
+## Estructura
+
+```
+start.bat · requirements.txt · .env.example · README.md · AGENTS.md
+tools/
+└─ flow_test.py      prueba de 5 imágenes separadas
+docs/
+└─ FLOW_MCP_SETUP.md guía de flow-mcp
+flow-mcp/            dependencia Node incluida (node_modules y dist no se versionan)
+src/
+├─ app.py            arranca la ventana
+├─ runner.py         orquesta las etapas (también lote)
+├─ checks.py         diagnóstico del entorno
+├─ config.py         constantes, rutas, .env y ajustes
+├─ errors.py         errores tipados con mensaje al usuario
+├─ plan/             models · timeline · beats · rhythm · prompts · store
+├─ speech/           transcripción con faster-whisper
+├─ llm/              base · template · openai_compatible
+├─ media/            audio · probe · ffmpeg · stills (render del vídeo)
+├─ export/           ZIP con plan, prompts, SEO y CSV
+├─ flow/             service (API flow-mcp) · images · manual
+├─ ui/               theme · window · widgets · worker · pages/
+└─ tests/            pruebas unitarias
+```
+
+Detalle de reglas y fronteras en `AGENTS.md`.
+
+## Pruebas
+
+```bat
+.venv\Scripts\python -m unittest discover -s src/tests -t src -v
+```
+
+## Problemas comunes
+
+| Síntoma | Causa / solución |
+|---|---|
+| `No encuentro Chrome` | Instala Google Chrome; flow-mcp lo necesita |
+| `ffmpeg no está en PATH` | `winget install Gyan.FFmpeg` y reabre la terminal |
+| La transcripción tarda mucho | Usa `base` o `tiny` en vez de `small`/`large-v3` |
+| `cublas64_12.dll is not found` | La app debe usar CPU; no pongas `FLOWBOT_WHISPER_DEVICE=cuda` sin CUDA 12 + cuBLAS/cuDNN |
+| `LLM_FAILED` / 401 | API key incorrecta o caducada; revisa `.env` o la pestaña Imágenes |
+| `model not found` | Usa un modelo disponible en tu proveedor |
+| `El servicio de Flow (flow-mcp) no respondió` | Revisa `FLOW_MCP_DIR`, `npm run build` y el puerto 8787 |
+| `LOGIN_REQUIRED` | Inicia sesión en la ventana de flow-mcp (`npm run login`) |
+| Faltan imágenes al montar | Genera las que faltan o usa el modo manual |
+| El vídeo no cuadra | No cambies los FPS después de crear el plan |
+
+## Aviso
+
+Automatizar Flow puede ir contra los términos de servicio de Google y exponer la cuenta. Usa una cuenta secundaria y respeta los créditos. La app no guarda tu contraseña de Google: la sesión vive en el perfil de flow-mcp (`%USERPROFILE%\.flow-mcp\chrome-profile`).

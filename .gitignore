@@ -1,0 +1,78 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+*.egg-info/
+build/
+dist/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Secretos y estado local
+.env
+.env.*
+!.env.example
+settings.json
+ui.json
+cookies*.txt
+cookies*.json
+
+# Logs y temporales
+*.log
+logs/
+*.tmp
+*.bak
+*.orig
+*.rej
+*~
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# Node genérico (flow-mcp se ignora entero más abajo)
+node_modules/
+
+# Dependencias y pruebas locales
+# flow-mcp se versiona (src, scripts, studio, package*.json); su node_modules y dist no.
+flow-mcp/node_modules/
+flow-mcp/dist/
+flow-mcp-out/
+prueba_flow/
+debug/
+
+# Salidas de un proyecto FlowBot
+# (si alguna vez se copia una carpeta de proyecto dentro del repo)
+project.json
+transcript.json
+audio.wav
+video.mp4
+images.zip
+seo.txt
+segments/
+images/
+styles/
+reference.*
+input.mp3
+input.wav
+input.m4a
+input.ogg
+input.flac
+input.aac
+input.webm
+prompts_bloque_*.txt
+prompts_batch_*.txt
+concat_render.txt
+LEEME.txt

@@ -1,0 +1,5 @@
+# Alineación forzada de palabras con WhisperX (opcional).
+# La app funciona sin esto; si está instalado, mejora los timestamps.
+# CPU: instala torch CPU, torchaudio, transformers y pyannote.
+whisperx>=3.8
+numba>=0.61
