@@ -27,6 +27,7 @@ from errors import (
     MissingImages,
     PlanError,
     StopRequested,
+    TranscriptionError,
 )
 from export import zip as zip_export
 from flow import images as flow_images, manual, service
@@ -493,9 +494,16 @@ def _transcript(project: Project, stop: Stop, log: Log, progress: Progress) -> T
         except AppError:
             cached = None
         if cached and cached.cache_key == key and cached.words:
-            log("Reutilizando la transcripción existente.")
-            progress(80, "Transcripción")
-            return cached
+            problem = word_align.validate_words(cached.words, cached.duration)
+            if problem:
+                log(
+                    f"Aviso: la transcripción en caché no es válida ({problem}); "
+                    "vuelvo a transcribir."
+                )
+            else:
+                log("Reutilizando la transcripción existente.")
+                progress(80, "Transcripción")
+                return cached
 
     if stop.is_set():
         raise StopRequested()
@@ -507,6 +515,11 @@ def _transcript(project: Project, stop: Stop, log: Log, progress: Progress) -> T
         log=log,
         stop=stop,
     )
+    problem = word_align.validate_words(transcript.words, transcript.duration)
+    if problem:
+        raise TranscriptionError(
+            f"los tiempos de las palabras no son consistentes ({problem})"
+        )
     transcript.cache_key = key
     transcript.source = str(project.input_path)
     store.save_transcript(project, transcript)

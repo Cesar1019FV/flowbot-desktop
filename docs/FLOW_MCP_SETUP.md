@@ -221,12 +221,19 @@ no de FlowBot):
 El aspecto, el modelo y x1 son los que tenga el proyecto: FlowBot no los toca.
 Si quieres 9:16, cámbialo tú en el proyecto (o pon `FLOW_MCP_AGENT_SETTINGS=full`).
 
-**Descarga:** una sola descarga por tanda. flow-mcp abre el menú ⋮ del proyecto
-(*More options*), pulsa **Download project**, confirma el diálogo y descomprime
-el ZIP; cada archivo llega como `<título>_<id>.jpeg` y se renombra a
-`scene-NN` según el id. Si el menú no aparece, cae en el método anterior
-(colección + ZIP). El ZIP del proyecto solo trae esta tanda porque cada
-ejecución estrena proyecto.
+**Nombres y descarga:** el prompt principal pide que cada imagen se llame
+`scene-NN` con su número global de escena. Cuando el agente termina de generar,
+flow-mcp le envía en la misma sesión un segundo prompt en inglés para renombrar
+las últimas imágenes generadas a `scene-NN` en orden de escena, espera a que
+termine y verifica los nombres en la rejilla antes de descargar. Después hace
+una sola descarga por tanda: abre el menú ⋮ del proyecto (*More options*),
+pulsa **Download project**, confirma el diálogo y descomprime el ZIP; cada
+archivo se guarda como `scene-NN` usando el id del medio (y el nombre
+renombrado como respaldo). No se adivina por el título resumen ni por el orden
+de la rejilla; si los nombres no se pueden verificar, la tanda falla sin
+mezclar escenas. Si el menú no aparece, cae en el método anterior (colección +
+ZIP). El ZIP del proyecto solo trae esta tanda porque cada ejecución estrena
+proyecto.
 
 **Cuota del modelo:** si el agente contesta que al modelo no le quedan imágenes
 del día (`Nano Banana 3 ... only has N images left in its 24-hour quota`) y

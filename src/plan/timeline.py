@@ -8,6 +8,7 @@ secuencia que mejor encaja con las pausas y con el ritmo pedido por la IA.
 from __future__ import annotations
 
 import bisect
+import math
 from typing import Callable, Sequence
 
 from errors import PlanError
@@ -104,6 +105,7 @@ def from_beats(
         raise PlanError("la transcripción no tiene palabras con tiempos")
     if not beats:
         raise PlanError("la IA no devolvió cortes")
+    _validate_words(words, transcript.duration)
     _check_coverage(beats, len(words))
 
     total = int(round(transcript.duration * fps))
@@ -119,7 +121,48 @@ def from_beats(
 
     bounds = _beat_bounds(transcript, words, repaired)
     frames = _beat_frames(bounds, total, fps)
-    return _beat_slots(transcript, repaired, frames, zones, fps)
+    slots = _beat_slots(transcript, repaired, frames, zones, fps)
+    _validate_slots(slots, total, fps)
+    return slots
+
+
+def _validate_words(words: Sequence[Word], duration: float) -> None:
+    """Rechaza tiempos no finitos, fuera del audio o que retroceden."""
+    previous = -1.0
+    for index, word in enumerate(words, start=1):
+        start, end = word.start, word.end
+        if not (math.isfinite(start) and math.isfinite(end)):
+            raise PlanError(f"la palabra {index} tiene tiempos no finitos")
+        if start < -1e-4 or end < start - 1e-4:
+            raise PlanError(f"la palabra {index} tiene un intervalo inválido")
+        if duration > 0 and end > duration + 0.25:
+            raise PlanError(f"la palabra {index} cae fuera del audio")
+        if start + 1e-4 < previous:
+            raise PlanError(
+                "los tiempos de las palabras retroceden; vuelve a transcribir el audio"
+            )
+        previous = start
+
+
+def _validate_slots(slots: Sequence[Slot], total: int, fps: float) -> None:
+    """Garantiza cobertura exacta y que ninguna imagen normal supere el máximo."""
+    if not slots:
+        raise PlanError("no se pudo construir el guion")
+    cursor = 0
+    limit = MAX_SHOT_SECONDS + 2.0 / fps
+    for slot in slots:
+        start_frame = int(round(slot.start * fps))
+        end_frame = int(round(slot.end * fps))
+        if start_frame != cursor or end_frame <= start_frame:
+            raise PlanError("los tramos del guion no son continuos")
+        if not slot.tail and slot.frames / fps > limit:
+            raise PlanError(
+                f"el guion contiene un tramo de {slot.frames / fps:.1f} s; "
+                "los tiempos del audio no son fiables"
+            )
+        cursor = end_frame
+    if cursor != total or sum(slot.frames for slot in slots) != total:
+        raise PlanError("el guion no cubre el audio completo")
 
 
 def _check_coverage(beats: Sequence[Beat], total: int) -> None:

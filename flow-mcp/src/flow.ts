@@ -1111,12 +1111,16 @@ function unpackCollection(zip: string, dir: string, wanted?: { id: string; stem:
       return { files, saved };
     }
     const byId = new Map<string, string>();
+    const byScene = new Map<string, string>();
     for (const p of entries) {
-      const tag = basename(p, extname(p)).match(/_([0-9a-f]{8})$/)?.[1];
+      const stem = basename(p, extname(p));
+      const tag = stem.match(/_([0-9a-f]{8})$/)?.[1];
       if (tag) byId.set(tag, p);
+      const scene = stem.match(/^(scene-\d+)(?:_|$)/i)?.[1]?.toLowerCase();
+      if (scene) byScene.set(scene, p);
     }
     for (const w of wanted) {
-      const p = byId.get(w.id.slice(0, 8));
+      const p = byId.get(w.id.slice(0, 8)) ?? byScene.get(basename(w.stem).toLowerCase());
       if (!p) continue;
       const dest = `${w.stem}${extensionOf(p)}`;
       copyFileSync(p, dest);
@@ -2162,88 +2166,277 @@ async function closeAgentSession(page: Page): Promise<void> {
   await pause(page, 400);
 }
 
-const STOP_WORDS = new Set("the and with from into over under that this then than are was for her his its their onto next near across wide shot close scene image".split(" "));
-const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9']{3,}/g)?.filter((w) => !STOP_WORDS.has(w)) ?? []);
+// Every agent image is named scene-NN with its GLOBAL scene number from the script. The main prompt asks for that
+// format; once generation finishes, a second English instruction in the same agent session renames the images in
+// exact scene order. We verify the names in the grid before downloading: title similarity and grid order are never
+// used to guess which image belongs to which scene.
+const RENAME_ATTEMPTS = 2;
+const RENAME_TIMEOUT_MS = 2 * 60_000;
+const RENAME_IDLE_MS = 8000;
 
-// Titles are all that is left to link an agent image to its scene: Flow names each tile with a short summary of
-// what it drew ("Zorro rojo caminando en nieve"), and words come back bent (caminando/caminar, saltando/saltar,
-// mirando/mirada), so this matches on four-letter stems and ignores the words every scene shares. Anything a
-// title cannot place is handed back in grid order, so a whole batch is never thrown away.
-const stemWords = (text: string) =>
-  new Set((text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z0-9]{3,}/g) ?? []).map((w) => w.slice(0, 4)));
-
-export function assignScenes(scenes: string[], titles: string[]): number[][] {
-  const all = scenes.map(stemWords);
-  const count = new Map<string, number>();
-  for (const ws of all) for (const w of ws) count.set(w, (count.get(w) ?? 0) + 1);
-  const common = (w: string) => scenes.length > 2 && (count.get(w) ?? 0) >= Math.max(2, Math.ceil(scenes.length * 0.6));
-  const sceneWords = all.map((ws) => {
-    const own = new Set([...ws].filter((w) => !common(w)));
-    return own.size >= 2 ? own : ws;
-  });
-  const pairs: { scene: number; tile: number; score: number }[] = [];
-  titles.forEach((title, tile) => {
-    const have = stemWords(title);
-    sceneWords.forEach((want, scene) => {
-      const hit = [...want].filter((w) => have.has(w)).length;
-      pairs.push({ scene, tile, score: want.size ? hit / want.size : 0 });
-    });
-  });
-  pairs.sort((x, y) => y.score - x.score);
-  const out: number[][] = scenes.map(() => []);
-  const used = new Set<number>();
-  // First pass: each scene its single best tile. Second: leftover tiles are extra takes of a scene (variants).
-  for (const firstPass of [true, false]) {
-    for (const { scene, tile, score } of pairs) {
-      if (score < 0.2 || used.has(tile) || (firstPass && out[scene].length)) continue;
-      out[scene].push(tile);
-      used.add(tile);
-    }
-  }
-  // Whatever the titles could not place goes to the scenes still empty, in grid order.
-  const empty = out.map((tiles, scene) => (tiles.length ? -1 : scene)).filter((scene) => scene >= 0);
-  const spare = titles.map((_, tile) => tile).filter((tile) => !used.has(tile));
-  for (const [k, scene] of empty.entries()) {
-    const tile = spare[k];
-    if (tile === undefined) break;
-    out[scene].push(tile);
-    used.add(tile);
-  }
-  return out;
+interface RequestedScene {
+  sceneIndex: number;
+  number: number;
+  name: string;
 }
 
-// Returns, per scene, the indexes of the tiles that belong to it (best match first). A tile counts when at least
-// half of the scene's meaningful words appear in the prompt Flow stored for that tile.
-export function matchScenes(scenes: string[], prompts: string[]): number[][] {
-  const all = scenes.map(words);
-  const count = new Map<string, number>();
-  for (const ws of all) for (const w of ws) count.set(w, (count.get(w) ?? 0) + 1);
-  const common = (w: string) => scenes.length > 2 && (count.get(w) ?? 0) >= Math.max(2, Math.ceil(scenes.length * 0.6));
-  const sceneWords = all.map((ws) => {
-    const own = new Set([...ws].filter((w) => !common(w)));
-    return own.size >= 3 ? own : ws;
+function sceneName(number: number): string {
+  return `scene-${String(number).padStart(2, "0")}`;
+}
+
+function sceneNumberFromName(name: string): number | null {
+  const match = name.trim().match(/^scene-(\d+)$/i);
+  if (!match) return null;
+  const number = Number(match[1]);
+  return Number.isInteger(number) && number > 0 ? number : null;
+}
+
+function requestedScenes(indexes: number[], numberOf: (index: number) => number): RequestedScene[] {
+  return indexes.map((sceneIndex) => {
+    const number = numberOf(sceneIndex);
+    return { sceneIndex, number, name: sceneName(number) };
   });
-  const pairs: { scene: number; tile: number; score: number }[] = [];
-  prompts.forEach((prompt, tile) => {
-    const have = words(prompt);
-    sceneWords.forEach((want, scene) => {
-      const hit = [...want].filter((w) => have.has(w)).length;
-      pairs.push({ scene, tile, score: want.size ? hit / want.size : 0 });
+}
+
+function renameInstruction(scenes: RequestedScene[], generated: number, retry: boolean): string {
+  const mapping = scenes.map((scene) => `Scene ${scene.number} -> "${scene.name}"`).join("; ");
+  return (
+    `${retry ? "Try again. " : ""}Do not generate new images. Rename only the images you just generated in this batch ` +
+    `(the last ${generated} generated image(s)). Use the scene descriptions from the previous message to identify each image. ` +
+    `Give each image exactly this name, matching the scene numbers: ${mapping}. ` +
+    `Use only the exact name, with no extra words, descriptions, dates or suffixes (for example "scene-01"). ` +
+    `If a scene failed and has no image, skip its name. Do not rename older images. Reply "renamed" when finished.`
+  );
+}
+
+async function visibleAgentComposer(page: Page): Promise<Locator> {
+  const candidates = [
+    page.locator("flow-project-page flow-prompt-box .ProseMirror").first(),
+    page.locator("flow-agent-panel .ProseMirror").first(),
+    page.locator("flow-agent-panel flow-rich-text-editor .ProseMirror").first(),
+    page.locator("flow-agent-panel flow-rich-text-editor").first(),
+    page.locator("flow-project-page flow-prompt-box flow-rich-text-editor").first(),
+    page.locator("flow-rich-text-editor [contenteditable='true']").first(),
+    page.locator("flow-rich-text-editor").first(),
+  ];
+  for (const candidate of candidates) {
+    if (await candidate.isVisible().catch(() => false)) return candidate;
+  }
+  throw new Error("Flow's agent prompt box was not found for the rename instruction.");
+}
+
+async function sendAgentFollowUp(page: Page, text: string): Promise<void> {
+  const box = await visibleAgentComposer(page);
+  await box.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.insertText(text.replace(/\s*\n+\s*/g, " ").trim());
+  await pause(page, 500);
+  // Enter submits in Flow's agent session (the same route used to answer the agent's questions).
+  await page.keyboard.press("Enter");
+  await pause(page, 1500);
+  const left = (await box.innerText().catch(() => "")).trim();
+  if (left.includes("Do not generate new images")) {
+    const send = page.getByRole("button", { name: /^(Send|Send prompt|Start generation|Submit|arrow_forward)$/i }).last();
+    if (!(await send.isVisible().catch(() => false)) || !(await send.isEnabled().catch(() => false))) {
+      throw new Error("Flow did not send the rename instruction to the agent.");
+    }
+    await send.click();
+    await pause(page, 1500);
+  }
+}
+
+async function readTileNamesNow(page: Page): Promise<Map<string, string>> {
+  const rows = await page.evaluate(
+    (js) =>
+      [...document.querySelectorAll("flow-grid-tile-container")].map((t) => ({
+        id: (eval(js) as (t: Element) => string | undefined)(t),
+        name: t.getAttribute("aria-label") ?? "",
+      })),
+    TILE_ID_JS,
+  );
+  const names = new Map<string, string>();
+  for (const row of rows) {
+    if (row.id && !row.id.startsWith("title:") && row.name) names.set(row.id, row.name);
+  }
+  return names;
+}
+
+// Walks the virtualised grid and keeps every tile by media id (scanGrid keys by title, which collapses duplicate
+// names and would hide a tile that was named wrong twice).
+async function scanTilesById(page: Page): Promise<Map<string, FlowAsset>> {
+  await dismissOverlays(page);
+  await showAllMedia(page);
+  await pause(page, 600);
+  await scrollToTop(page);
+  const seen = new Map<string, FlowAsset>();
+  for (let step = 0; step < 200; step++) {
+    const batch = await page.evaluate(
+      (js) =>
+        [...document.querySelectorAll("flow-grid-tile-container")].map((t) => ({
+          name: t.getAttribute("aria-label") ?? "",
+          kind: t.querySelector("flow-scene-tile") ? ("scene" as const) : t.querySelector("flow-video-tile") ? ("video" as const) : ("image" as const),
+          id: (eval(js) as (t: Element) => string | undefined)(t),
+          collection: !!t.querySelector("flow-collection-tile"),
+        })),
+      TILE_ID_JS,
+    );
+    for (const asset of batch) {
+      if (!asset.id || asset.id.startsWith("title:") || asset.collection || !asset.name) continue;
+      if (!seen.has(asset.id)) seen.set(asset.id, asset);
+    }
+    const moved = await page.evaluate(() => {
+      const el = document.querySelector(".page-container");
+      if (!el) return false;
+      const before = el.scrollTop;
+      el.scrollTop = before + el.clientHeight * 0.8;
+      return el.scrollTop > before;
     });
-  });
-  pairs.sort((x, y) => y.score - x.score);
-  const out: number[][] = scenes.map(() => []);
-  const usedTiles = new Set<number>();
-  // First give every scene its single best tile, then hand leftover tiles to their best scene as extra takes.
-  for (const firstPass of [true, false]) {
-    for (const { scene, tile, score } of pairs) {
-      // a third of a scene's own words is plenty once the shared boilerplate is gone (the agent paraphrases)
-      if (score < 0.3 || usedTiles.has(tile) || (firstPass && out[scene].length)) continue;
-      out[scene].push(tile);
-      usedTiles.add(tile);
+    if (!moved) break;
+    await pause(page, 500);
+  }
+  await scrollToTop(page);
+  return seen;
+}
+
+function namesSignature(ids: string[], names: Map<string, string>): string {
+  return ids.map((id) => `${id}=${names.get(id) ?? ""}`).join("|");
+}
+
+async function waitForRenameSettled(
+  page: Page,
+  job: Job,
+  ids: string[],
+  baseline: Map<string, string>,
+): Promise<void> {
+  await scrollToTop(page);
+  await pause(page, 600);
+  const baselineSignature = namesSignature(ids, baseline);
+  const initialNames = await readTileNamesNow(page);
+  const initialSignature = namesSignature(ids, initialNames);
+  let lastSignature = initialSignature;
+  let stableSince = Date.now();
+  let activity = initialSignature !== baselineSignature;
+  const deadline = Date.now() + RENAME_TIMEOUT_MS;
+  for (;;) {
+    await pause(page, 2000);
+    const names = await readTileNamesNow(page);
+    const signature = namesSignature(ids, names);
+    let body = "";
+    try {
+      body = await page.locator("main").first().innerText();
+    } catch {
+      /* keep waiting while Flow is re-rendering */
+    }
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    const working = (await stop.isVisible().catch(() => false)) || /\d+%/.test(body);
+    if (working || signature !== baselineSignature) activity = true;
+    const allNamed = ids.every((id) => sceneNumberFromName(names.get(id) ?? "") !== null);
+    // If every fresh tile already has a scene-NN name, a short quiet period is enough; when some is still missing,
+    // wait twice as long so a quiet gap while the agent prepares the rename tool is not mistaken for completion.
+    const idleMs = allNamed ? RENAME_IDLE_MS : RENAME_IDLE_MS * 2;
+    if (activity && !working) {
+      if (signature === lastSignature) {
+        if (Date.now() - stableSince >= idleMs) break;
+      } else {
+        lastSignature = signature;
+        stableSince = Date.now();
+      }
+    } else {
+      lastSignature = signature;
+      stableSince = Date.now();
+    }
+    if (Date.now() >= deadline) {
+      step(job, "the agent did not confirm the rename in time");
+      break;
     }
   }
-  return out;
+}
+
+function resolveRenamedTiles(
+  ids: string[],
+  tiles: Map<string, FlowAsset>,
+  requested: RequestedScene[],
+): { byNumber: Map<number, string>; unassigned: number } {
+  const allowed = new Set(requested.map((scene) => scene.number));
+  const byNumber = new Map<number, string>();
+  const conflicts = new Set<number>();
+  let unassigned = 0;
+  for (const id of ids) {
+    const name = (tiles.get(id)?.name ?? "").trim();
+    const number = sceneNumberFromName(name);
+    if (number === null || !allowed.has(number)) {
+      unassigned++;
+      continue;
+    }
+    if (conflicts.has(number)) {
+      unassigned++;
+      continue;
+    }
+    if (byNumber.has(number)) {
+      byNumber.delete(number);
+      conflicts.add(number);
+      unassigned += 2;
+      continue;
+    }
+    byNumber.set(number, id);
+  }
+  return { byNumber, unassigned };
+}
+
+async function renameBatchImages(
+  page: Page,
+  job: Job,
+  fresh: FlowAsset[],
+  requested: RequestedScene[],
+): Promise<Map<number, string>> {
+  const ids = fresh.map((tile) => tile.id).filter((id): id is string => Boolean(id));
+  if (!ids.length) {
+    if (fresh.length) throw new Error("Flow generated image tiles but did not expose their media ids.");
+    return new Map();
+  }
+  let byNumber = new Map<number, string>();
+  let lastUnassigned = ids.length;
+  let baseline = new Map(fresh.filter((tile) => tile.id).map((tile) => [tile.id!, tile.name ?? ""]));
+  // If the main prompt already produced valid scene-NN names, there is nothing to rename: verify and download.
+  const initialTiles = new Map(fresh.filter((tile) => tile.id).map((tile) => [tile.id!, tile]));
+  const initialResolved = resolveRenamedTiles(ids, initialTiles, requested);
+  if (initialResolved.unassigned === 0) {
+    step(job, `${initialResolved.byNumber.size} image(s) named scene-NN`);
+    return initialResolved.byNumber;
+  }
+  for (let attempt = 1; attempt <= RENAME_ATTEMPTS; attempt++) {
+    if (attempt > 1 && lastUnassigned === 0) break;
+    const pending = requested.filter((scene) => !byNumber.has(scene.number));
+    const targets = attempt === 1 ? requested : pending;
+    if (!targets.length) break;
+    step(job, attempt === 1 ? `renaming ${ids.length} image(s) as scene-NN` : `fixing ${lastUnassigned} image name(s)`);
+    await sendAgentFollowUp(page, renameInstruction(targets, ids.length, attempt > 1));
+    await waitForRenameSettled(page, job, ids, baseline);
+    const tiles = await scanTilesById(page);
+    baseline = new Map(ids.map((id) => [id, tiles.get(id)?.name ?? ""]));
+    const resolved = resolveRenamedTiles(ids, tiles, requested);
+    byNumber = resolved.byNumber;
+    lastUnassigned = resolved.unassigned;
+    if (lastUnassigned === 0 || requested.every((scene) => byNumber.has(scene.number))) {
+      step(job, `${byNumber.size} image(s) named scene-NN`);
+      lastUnassigned = 0;
+      break;
+    }
+  }
+  if (lastUnassigned > 0) {
+    const tiles = await scanTilesById(page);
+    const resolved = resolveRenamedTiles(ids, tiles, requested);
+    if (resolved.unassigned > 0 && !requested.every((scene) => resolved.byNumber.has(scene.number))) {
+      const names = ids.map((id) => `${id.slice(0, 8)}=${tiles.get(id)?.name ?? "?"}`).join(", ");
+      throw new Error(
+        `Flow generated ${ids.length} image(s) but ${resolved.unassigned} still do not have a valid scene-NN name ` +
+          `after ${RENAME_ATTEMPTS} rename instructions (${names}). Nothing was regenerated or downloaded to avoid ` +
+          `mixing scenes; the images are still in the Flow project.`,
+      );
+    }
+  }
+  return byNumber;
 }
 
 interface RoundOutcome {
@@ -2257,8 +2450,9 @@ interface RoundOutcome {
 // Scenes per request to Flow's agent. 17 and 20 worked; 30 and 39 came back with nothing drawn (2026-11-07).
 const AGENT_CHUNK = 20;
 
-// One pass through Flow's agent for the given scene numbers: ask, wait, match the new tiles back to those scenes
-// and download them. Returns how many scenes it actually delivered.
+// One pass through Flow's agent for the given scene numbers: ask with the scene-NN naming rule, wait, send the
+// rename instruction in the same session, verify the names and download each tile as its scene-NN. Returns how many
+// scenes it actually delivered.
 // Bulk downloads go at an even, human pace: as quick as the steps allow (about 2.5 s), then held to a random 4-4.4 s each
 // (the user's call, 2026-10-19), in the spirit of the random pauses between generations. Before, each took ~5.6 s.
 const downloadPace = () => 4000 + Math.random() * 400;
@@ -2310,7 +2504,10 @@ async function waitForAgentImages(
   const failedTiles = await retryNewErrorTiles(page, before, true)
     .then((r) => r.errors)
     .catch(() => 0);
-  const fresh = (await scanGrid(page)).filter((t) => t.id && !before.has(t.id) && !beforeNames.has(t.name) && t.kind === "image");
+  // Index by media id: scanGrid keys by title and collapses duplicate summary titles, which could hide one of the
+  // new images just before the rename step.
+  const allTiles = await scanTilesById(page);
+  const fresh = [...allTiles.values()].filter((t) => t.id && !before.has(t.id) && !beforeNames.has(t.name) && t.kind === "image");
   return { fresh, timedOut, failedTiles };
 }
 
@@ -2349,6 +2546,7 @@ async function agentRound(
   const aspect = s.aspect_ratio ?? "16:9";
   const base = Number(s.file_stem.match(/\d+/)?.[0] ?? 1);
   const numberOf = (i: number) => s.agent_numbers?.[i] ?? base + i;
+  const requested = requestedScenes(indexes, numberOf);
   await ensureProjectGrid(page);
   const seenBefore = await scanGrid(page);
   // Ids are unique per generation; titles are not (the agent reuses wording), so only id-less tiles fall back to a name.
@@ -2387,7 +2585,16 @@ async function agentRound(
   const lead = retry
     ? `${indexes.length} image(s) from the last batch failed to generate. Generate them again now, one image per scene`
     : `Generate exactly ${indexes.length} separate images, one image per scene, in scene order`;
-  const ask = `${lead}. Images only, never video. ${aspect} aspect ratio. Do not ask questions, generate them now.${legend} ${script}`;
+  const firstScene = requested[0];
+  const lastScene = requested[requested.length - 1];
+  const namingExamples =
+    requested.length > 1
+      ? `Scene ${firstScene.number} -> ${firstScene.name}, Scene ${lastScene.number} -> ${lastScene.name}`
+      : `Scene ${firstScene.number} -> ${firstScene.name}`;
+  const naming =
+    `Name every generated image exactly "scene-NN" using its Scene number from the script, with two digits ` +
+    `(${namingExamples}). Use only that exact name: no description, no suffix, no extra words.`;
+  const ask = `${lead}. ${naming} Images only, never video. ${aspect} aspect ratio. Do not ask questions, generate them now.${legend} ${script}`;
   await composerBox(page).click();
   await page.keyboard.insertText(ask);
   await pause(page, 800);
@@ -2422,23 +2629,19 @@ async function agentRound(
     }
   }
 
+  // The agent names the images in a second instruction before we leave the session; the verified scene-NN names
+  // are the only link between a tile and its scene (never the title summary or the grid order).
+  const renamed = await renameBatchImages(page, job, fresh, requested);
   await closeAgentSession(page);
 
-  // Flow titles each agent image with a short summary of what it drew, and that title is the only link left to its
-  // scene: "Reuse prompt" now puts the conversation back in the composer instead of the scene's prompt, so a whole
-  // batch matched nothing on 2026-12-08.
-  const assigned = assignScenes(
-    indexes.map((i) => scenes[i]),
-    fresh.map((t) => t.name ?? ""),
-  );
   const drop = Number(process.env.FLOW_MCP_SIMULATE_MISSING ?? 0); // test hook: pretend this scene number failed
   mkdirSync(s.output_dir, { recursive: true });
   const wanted: { scene: number; id: string; stem: string }[] = [];
-  for (const [n, tileIndexes] of assigned.entries()) {
-    const sceneIndex = indexes[n];
-    if (!tileIndexes.length || (numberOf(sceneIndex) === drop && !s.agent_numbers)) continue;
-    for (const [v, tileIndex] of tileIndexes.entries())
-      wanted.push({ scene: sceneIndex, id: fresh[tileIndex].id!, stem: join(s.output_dir, `scene-${String(numberOf(sceneIndex)).padStart(2, "0")}${v ? `-v${v + 1}` : ""}`) });
+  for (const item of requested) {
+    if (item.number === drop && !s.agent_numbers) continue;
+    const id = renamed.get(item.number);
+    if (!id) continue;
+    wanted.push({ scene: item.sceneIndex, id, stem: join(s.output_dir, item.name) });
   }
   let produced = 0;
   if ((s.download_quality ?? "original") === "original" && wanted.length) {

@@ -143,7 +143,16 @@ def _worker(
                 words,
                 lambda message: channel.put(("stage", message)),
             )
-            if aligned:
+            problem = align.validate_words(aligned, duration) if aligned else None
+            if problem:
+                channel.put(
+                    (
+                        "stage",
+                        f"Aviso: alineación descartada ({problem}); "
+                        "uso los timestamps de faster-whisper.",
+                    )
+                )
+            elif aligned:
                 words = aligned
                 model_name = f"{model_size}+whisperx"
                 if duration:

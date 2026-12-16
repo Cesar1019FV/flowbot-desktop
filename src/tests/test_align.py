@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from plan.models import Word
 from speech import align
 
 
@@ -51,6 +52,68 @@ class MergeTimingsTest(unittest.TestCase):
 
     def test_empty_input_returns_none(self) -> None:
         self.assertIsNone(align.merge_timings([], [{"word": "x", "start": 0, "end": 1}]))
+
+    def test_unaligned_compound_does_not_jump_to_a_later_repeated_word(self) -> None:
+        original = [
+            {"start": 27.184, "end": 27.426, "text": "Those"},
+            {"start": 27.600, "end": 27.750, "text": "autism"},
+            {"start": 27.820, "end": 28.200, "text": "-linked"},
+            {"start": 28.250, "end": 28.500, "text": "genes"},
+        ]
+        aligned = [
+            {"word": "Those", "start": 27.200, "end": 27.430},
+            {"word": "autism-linked", "start": 27.590, "end": 28.150},
+            {"word": "genes", "start": 28.260, "end": 28.490},
+            {"word": "autism", "start": 51.227, "end": 51.668},
+        ]
+
+        merged = align.merge_timings(original, aligned)
+
+        self.assertIsNotNone(merged)
+        assert merged is not None
+        self.assertEqual([row["text"] for row in merged], [row["text"] for row in original])
+        self.assertLess(max(row["start"] for row in merged), 30.0)
+        self.assertEqual(merged[0]["start"], 27.200)
+        self.assertEqual(merged[1]["start"], 27.600)
+        self.assertEqual(merged[2]["start"], 27.820)
+        self.assertAlmostEqual(merged[3]["start"], 28.26, delta=0.02)
+        for previous, following in zip(merged, merged[1:]):
+            self.assertGreaterEqual(following["start"], previous["start"])
+
+    def test_a_far_duplicate_match_keeps_the_original_time(self) -> None:
+        original = [
+            {"start": 0.0, "end": 0.4, "text": "hello"},
+            {"start": 0.5, "end": 0.9, "text": "world"},
+            {"start": 1.0, "end": 1.4, "text": "hello"},
+        ]
+        aligned = [
+            {"word": "hello", "start": 0.05, "end": 0.35},
+            {"word": "hello", "start": 50.0, "end": 50.4},
+        ]
+
+        merged = align.merge_timings(original, aligned)
+
+        self.assertIsNotNone(merged)
+        assert merged is not None
+        self.assertEqual(merged[0]["start"], 0.05)
+        self.assertEqual(merged[2]["start"], 1.0)
+        self.assertLess(merged[-1]["end"], 2.0)
+
+    def test_validate_words_detects_backwards_and_out_of_range_times(self) -> None:
+        backwards = [
+            {"start": 0.0, "end": 0.5, "text": "a"},
+            {"start": 2.0, "end": 2.5, "text": "b"},
+            {"start": 1.0, "end": 1.5, "text": "c"},
+        ]
+        self.assertIn("retrocede", align.validate_words(backwards) or "")
+
+        outside = [{"start": 179.0, "end": 181.0, "text": "late"}]
+        self.assertIn("fuera del audio", align.validate_words(outside, 180.0) or "")
+        valid = [{"start": 179.0, "end": 179.5, "text": "late"}]
+        self.assertIsNone(align.validate_words(valid, 180.0))
+        objects = [Word(0.0, 0.5, "hola"), Word(0.6, 1.0, "mundo")]
+        self.assertIsNone(align.validate_words(objects, 2.0))
+        self.assertIsNotNone(align.validate_words([Word(2.0, 1.0, "mal")], 2.0))
 
 
 class AlignWordsTest(unittest.TestCase):
@@ -108,7 +171,7 @@ class AlignWordsTest(unittest.TestCase):
 
     def test_cache_suffix_marks_the_alignment_mode(self) -> None:
         with mock.patch.object(align, "available", return_value=True):
-            self.assertEqual(align.cache_suffix(), "whisperx-v1")
+            self.assertEqual(align.cache_suffix(), "whisperx-v2")
         with mock.patch.object(align, "available", return_value=False):
             self.assertEqual(align.cache_suffix(), "words")
 

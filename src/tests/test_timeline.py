@@ -193,6 +193,24 @@ class FromBeatsTest(unittest.TestCase):
         with self.assertRaises(PlanError):
             from_beats(data, [Beat(0, last - 1)], self.zones, self.fps)
 
+    def test_backwards_word_times_are_rejected(self) -> None:
+        data = words_transcript(8.0)
+        last = len(data.words) - 1
+        data.words[5] = Word(data.words[1].start, data.words[1].end, "back")
+
+        with self.assertRaises(PlanError) as context:
+            from_beats(data, [Beat(0, last)], self.zones, self.fps)
+        self.assertIn("retroceden", str(context.exception))
+
+    def test_word_outside_the_audio_is_rejected(self) -> None:
+        data = words_transcript(8.0)
+        last = len(data.words) - 1
+        data.words[last].end = data.duration + 1.0
+
+        with self.assertRaises(PlanError) as context:
+            from_beats(data, [Beat(0, last)], self.zones, self.fps)
+        self.assertIn("fuera del audio", str(context.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

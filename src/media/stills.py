@@ -1,9 +1,10 @@
 """Monta el vídeo con los frames exactos del plan y el audio del proyecto.
 
-Ruta rápida (la normal): una sola pasada de ffmpeg con el concat demuxer.
-Cada imagen aporta su duración exacta (`frames / fps`) y el audio entra en la
-misma orden. La ruta por segmentos queda para Ken Burns, que necesita zoompan
-por imagen.
+Ruta rápida (la normal): una sola pasada de ffmpeg con el filtro `concat`.
+Cada imagen entra en bucle y se recorta con `trim=end_frame=N`, de modo que
+aporta exactamente sus frames del plan (sin redondeos de duración decimal).
+El audio entra en la misma pasada. La ruta por segmentos queda para Ken Burns,
+que necesita zoompan por imagen.
 """
 
 from __future__ import annotations
@@ -60,45 +61,65 @@ def segment_args(
     ]
 
 
-def _quote(path: Path) -> str:
-    """Ruta POSIX entre comillas simples para el concat demuxer."""
-    return path.expanduser().resolve().as_posix().replace("'", "'\\''")
+def exact_filter(stills: Sequence[Still], size: tuple[int, int]) -> str:
+    """Filtro que recorta cada imagen a sus frames exactos y las concatena."""
+    if not stills:
+        raise MediaFailed("no hay imágenes para montar")
+    width, height = size
+    chains: list[str] = []
+    labels: list[str] = []
+    for index, still in enumerate(stills):
+        if still.frames <= 0:
+            raise MediaFailed(f"la imagen {Path(still.image).name} no tiene frames")
+        chains.append(
+            f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},setsar=1,"
+            f"trim=end_frame={still.frames},setpts=PTS-STARTPTS[v{index}]"
+        )
+        labels.append(f"[v{index}]")
+    if len(stills) == 1:
+        chains.append("[v0]format=yuv420p[v]")
+    else:
+        chains.append(
+            f"{''.join(labels)}concat=n={len(stills)}:v=1:a=0,format=yuv420p[v]"
+        )
+    return ";\n".join(chains) + "\n"
 
 
-def concat_script(stills: Sequence[Still], fps: float) -> str:
-    """Lista `ffconcat` con la duración exacta de cada imagen.
-
-    La última imagen se repite porque el concat demuxer ignora la duración del
-    último archivo; con la repetición y `-t`, se queda el tiempo que toca.
-    """
-    lines = ["ffconcat version 1.0"]
+def still_inputs(stills: Sequence[Still], fps: float) -> list[str]:
+    """Entradas en bucle de cada imagen; `trim` recorta los frames exactos."""
+    args: list[str] = []
     for still in stills:
-        lines.append(f"file '{_quote(Path(still.image))}'")
-        lines.append(f"duration {still.frames / fps:.6f}")
-    last = Path(stills[-1].image)
-    lines.append(f"file '{_quote(last)}'")
-    return "\n".join(lines) + "\n"
+        # Un frame extra de margen: `trim=end_frame` deja justo los del plan.
+        seconds = (still.frames + 1) / fps
+        args.extend(
+            [
+                "-loop", "1",
+                "-framerate", f"{fps:g}",
+                "-t", f"{seconds:.6f}",
+                "-i", str(still.image),
+            ]
+        )
+    return args
 
 
-def concat_args(
-    listing: Path,
+def render_args(
+    stills: Sequence[Still],
     audio: Path,
     out: Path,
     fps: float,
-    size: tuple[int, int],
     total_seconds: float,
     total_frames: int,
+    filter_script: Path,
 ) -> list[str]:
-    width, height = size
-    video_filter = (
-        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-        f"crop={width}:{height},setsar=1,fps={fps:g},format=yuv420p"
-    )
+    """Argumentos de ffmpeg para montar todas las imágenes y el audio una vez."""
+    audio_index = len(stills)
     return [
-        "-f", "concat", "-safe", "0", "-i", str(listing),
+        *still_inputs(stills, fps),
         "-i", str(audio),
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-vf", video_filter,
+        "-filter_complex_script", str(filter_script),
+        "-map", "[v]",
+        "-map", f"{audio_index}:a:0",
         "-r", f"{fps:g}",
         *ffmpeg.VIDEO_ARGS,
         "-tune", "stillimage",
@@ -113,7 +134,7 @@ def concat_args(
     ]
 
 
-def _render_concat(
+def _render_exact(
     stills: Sequence[Still],
     audio: Path,
     out: Path,
@@ -122,22 +143,24 @@ def _render_concat(
     on_pct: Pct | None,
     log: Log,
 ) -> Path:
-    listing = out.parent / "concat_render.txt"
+    filters = out.parent / "render_filters.txt"
     total_frames = sum(still.frames for still in stills)
     total_seconds = total_frames / fps
-    listing.write_text(concat_script(stills, fps), encoding="utf-8")
+    filters.write_text(exact_filter(stills, size), encoding="utf-8")
     log(
-        f"Render en una pasada: {len(stills)} imágenes · "
+        f"Render exacto en una pasada: {len(stills)} imágenes · "
         f"{total_frames} frames · {total_seconds:.2f} s"
     )
     try:
         ffmpeg.run(
-            concat_args(listing, audio, out, fps, size, total_seconds, total_frames),
+            render_args(
+                stills, audio, out, fps, total_seconds, total_frames, filters
+            ),
             total_seconds=total_seconds,
             on_pct=on_pct,
         )
     finally:
-        listing.unlink(missing_ok=True)
+        filters.unlink(missing_ok=True)
     if on_pct:
         on_pct(100)
     log("Vídeo montado con el audio.")
@@ -233,7 +256,7 @@ def render(
     if ken_burns:
         result = _render_segments(stills, audio, out, fps, size, on_pct, log, True)
     else:
-        result = _render_concat(stills, audio, out, fps, size, on_pct, log)
+        result = _render_exact(stills, audio, out, fps, size, on_pct, log)
 
     if not result.exists() or result.stat().st_size == 0:
         raise MediaFailed("el vídeo final no se ha creado")

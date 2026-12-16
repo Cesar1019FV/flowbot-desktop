@@ -122,7 +122,10 @@ def _run_agent(
     saved: list[Path] = []
     errors: list[str] = []
     for offset, (slot_id, _prompt, target) in enumerate(chunk):
-        number = first + offset
+        # flow-mcp names each tile scene-NN in exact scene order. The slot id (s021 -> 21) is the canonical scene
+        # number, so a partial or retried batch does not depend on files arriving consecutively.
+        slot_number = _slot_number(slot_id)
+        number = slot_number if slot_number is not None else first + offset
         if job.get("status") != "done":
             errors.append(f"{slot_id}: {job.get('error') or job.get('note') or 'sin resultado'}")
             continue
@@ -235,6 +238,12 @@ def _scene_number(stem: str) -> int:
     """Primer número de escena del lote: 'scene-07' → 7."""
     match = _SCENE.search(stem)
     return int(match.group(1)) if match else 1
+
+
+def _slot_number(slot_id: str) -> int | None:
+    """Número de escena del slot: 's021' → 21."""
+    match = re.search(r"(\d+)$", str(slot_id))
+    return int(match.group(1)) if match else None
 
 
 def _scene_files(files: Sequence[str]) -> dict[int, Path]:
