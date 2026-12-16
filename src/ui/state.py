@@ -1,7 +1,7 @@
 """Caché de configuración de la interfaz.
 
 Guarda en ui.json todo lo que el usuario configura en las pestañas: última
-carpeta, audio, idioma, Whisper, FPS, formato, tramos, proveedor, modelo,
+carpeta, audio, idioma, Whisper, FPS, formato, proveedor, modelo,
 lote, estilo, pestaña y geometría de la ventana.
 
 Nunca guarda la API key: eso vive en settings.json.
@@ -30,7 +30,6 @@ DEFAULTS: dict[str, Any] = {
         "whisper": config.DEFAULT_WHISPER_MODEL,
         "fps": str(config.DEFAULT_FPS),
         "aspect": config.DEFAULT_ASPECT,
-        "zones": ["1–3", "1–5", "3–5"],
     },
     "reference": {
         "image": "",

@@ -190,7 +190,7 @@ Añadir un tipo de evento exige: emitirlo en `src/runner.py`, manejarlo en `src/
 | Arreglar Flow (selectores, login, Chrome) | actualizar `flow-mcp` (no se toca Python) |
 | Cambiar la instalación o puertos de flow-mcp | `.env` (`FLOW_MCP_DIR`, `FLOW_MCP_PORT`) |
 | Modo agente (toggle encendido) | `flow-mcp/src/flow.ts` + `docs/flow-mcp-agent-mode.patch` (`npm run build`) |
-| Cambiar los rangos de duración por tramo | `src/plan/models.default_zones` y la pestaña Audio |
+| Cambiar los rangos de duración por tramo | `src/plan/models.default_zones` (interno; la UI ya no los expone) |
 | Cambiar las reglas del guion (ritmo, listas, cifras, nombres) | `src/plan/beats.py` (`BEATS_SYSTEM`) |
 | Cambiar el título del vídeo como contexto | pestaña 1 + `src/plan/prompts.py` (`_batch_payload`, `PROMPTS_SYSTEM`, `_fingerprint`, `generate_seo`) |
 | Tocar el reparto en frames o la validación de cobertura | `src/plan/timeline.py` (`from_beats`, `plan_timeline`) |
@@ -206,7 +206,7 @@ Añadir un tipo de evento exige: emitirlo en `src/runner.py`, manejarlo en `src/
 | Cambiar el render o los filtros | `src/media/stills.py` |
 | Cambiar el resume de imágenes | `src/plan/store.py` |
 | Cambiar la ventana o añadir un paso | `src/ui/pages/` + `src/runner.py` |
-| Cambiar la imagen de referencia | `src/ui/pages/reference.py` + `src/plan/store.py` (`save_reference`) |
+| Cambiar las referencias del proyecto | `src/ui/pages/reference.py` + `src/plan/store.py` (`save_reference`, `save_style_images`, `clear_*`) |
 | Cambiar o añadir escenas de ejemplo | pestaña 2 + `src/plan/store.py` (`save_style_images`) |
 | Cambiar cómo se leen las imágenes en el patrón base | `src/plan/prompts.py` (`BASE_PATTERN_SYSTEM`, `_json_with_images`) |
 | Cambiar la alineación de palabras | `src/speech/align.py` |

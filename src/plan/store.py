@@ -128,18 +128,28 @@ def clear_reference(project: Project, invalidate: bool = True) -> None:
 def save_style_images(project: Project, sources: Sequence[Path]) -> list[Path]:
     """Copia las escenas de ejemplo a `styles/` y guarda la lista en el proyecto.
 
-    Se usan como ancla visual del estilo: técnica, línea, paleta, luz y render.
-    Cambiar el conjunto invalida el patrón base y los prompts.
+    Los archivos que ya viven en `styles/` conservan su nombre: quitar
+    `style-02` deja `style-01` y `style-03`, sin renumerar. Las imágenes
+    externas toman el siguiente número libre.
     """
-    sources = [Path(item).expanduser() for item in sources]
-    if len(sources) > MAX_STYLE_IMAGES:
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for item in sources:
+        source = Path(item).expanduser()
+        key = str(source.resolve()) if source.exists() else str(source)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(source)
+    if len(unique) > MAX_STYLE_IMAGES:
         raise PlanError(f"como máximo se aceptan {MAX_STYLE_IMAGES} imágenes de estilo")
 
     folder = project.work_dir / STYLE_DIR
     folder.mkdir(parents=True, exist_ok=True)
+    used = _style_numbers(folder)
     targets: list[Path] = []
     copied = False
-    for index, source in enumerate(sources, start=1):
+    for source in unique:
         if not source.is_file():
             raise PlanError(f"no existe la imagen de estilo: {source.name}")
         suffix = source.suffix.lower()
@@ -147,10 +157,15 @@ def save_style_images(project: Project, sources: Sequence[Path]) -> list[Path]:
             raise PlanError(
                 f"formato no compatible en {source.name}; usa png, jpg, jpeg o webp"
             )
-        target = (folder / f"style-{index:02d}{suffix}").absolute()
-        if not _same_file(source, target):
-            shutil.copyfile(source, target)
-            copied = True
+        if _same_file(source.parent, folder):
+            target = source.resolve()
+        else:
+            number = max(used, default=0) + 1
+            target = (folder / f"style-{number:02d}{suffix}").absolute()
+            if not _same_file(source, target):
+                shutil.copyfile(source, target)
+                copied = True
+            used.add(number)
         targets.append(target)
 
     _remove_style_copies(folder, keep=targets)
@@ -171,6 +186,8 @@ def clear_style_images(project: Project, invalidate: bool = True) -> None:
     save(project)
     if folder.is_dir():
         for candidate in folder.glob("style-*"):
+            if _style_number(candidate) is None:
+                continue
             try:
                 candidate.unlink()
             except OSError:
@@ -184,10 +201,29 @@ def _invalidate_generated(project: Project) -> None:
     project.base_key = ""
 
 
+def _style_number(path: Path) -> int | None:
+    stem = Path(path).stem
+    if not stem.startswith("style-"):
+        return None
+    part = stem.split("-", 1)[1]
+    return int(part) if part.isdigit() else None
+
+
+def _style_numbers(folder: Path) -> set[int]:
+    numbers: set[int] = set()
+    for candidate in Path(folder).glob("style-*"):
+        if not candidate.is_file():
+            continue
+        number = _style_number(candidate)
+        if number is not None:
+            numbers.add(number)
+    return numbers
+
+
 def _remove_style_copies(folder: Path, keep: Sequence[Path]) -> None:
     keep_set = {str(Path(path).resolve()) for path in keep}
     for candidate in Path(folder).glob("style-*"):
-        if not candidate.is_file():
+        if not candidate.is_file() or _style_number(candidate) is None:
             continue
         try:
             same = str(candidate.resolve()) in keep_set

@@ -85,6 +85,41 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(data["input_path"], "input.mp3")
         self.assertEqual(data["reference_image"], "reference.png")
 
+    def test_removing_a_style_keeps_the_other_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            project = Project(work_dir=work, input_path=Path("audio.mp3"))
+            sources = []
+            for name in ("a.png", "b.png", "c.png"):
+                source = work / name
+                source.write_bytes(name.encode("ascii"))
+                sources.append(source)
+
+            targets = store.save_style_images(project, sources)
+            self.assertEqual(
+                [path.name for path in targets],
+                ["style-01.png", "style-02.png", "style-03.png"],
+            )
+
+            remaining = store.save_style_images(
+                project, [targets[0], targets[2]]
+            )
+            self.assertEqual(
+                [path.name for path in remaining],
+                ["style-01.png", "style-03.png"],
+            )
+            self.assertFalse(targets[1].exists())
+            self.assertTrue(targets[0].exists())
+            self.assertTrue(targets[2].exists())
+
+            extra = work / "d.png"
+            extra.write_bytes(b"d")
+            after = store.save_style_images(project, [*remaining, extra])
+            self.assertEqual(
+                [path.name for path in after],
+                ["style-01.png", "style-03.png", "style-04.png"],
+            )
+
     def test_style_images_are_copied_and_invalidate_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

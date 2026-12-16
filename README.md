@@ -100,8 +100,8 @@ con más precisión. La app funciona sin él.
 
 | Pestaña | Qué hace |
 |---|---|
-| **1 · Audio** | Eliges el **archivo de audio** (lo que se escucha y se transcribe), la **carpeta del proyecto** (donde se guardan guion, imágenes y vídeo) y el **título del vídeo** (opcional, contexto para prompts y SEO). Ajustas idioma, modelo Whisper, FPS, formato y los rangos de duración de cada imagen. |
-| **2 · Referencia** | Opcional: eliges una **imagen del personaje** (identidad, no se regenera) y **3-5 escenas de ejemplo** del estilo. La IA las analiza juntas para escribir el **patrón base** (rasgos, técnica, paleta, luz) y los **prompts en inglés**. Se copian a la carpeta del proyecto (`reference.<ext>` y `styles/style-NN.<ext>`). Incluye **Probar visión** para comprobar que el modelo las ve. |
+| **1 · Audio** | Eliges el **archivo de audio** (lo que se escucha y se transcribe), la **carpeta del proyecto** (donde se guardan guion, imágenes y vídeo) y el **título del vídeo** (opcional, contexto para prompts y SEO). Al elegir un audio, la carpeta se propone en su ubicación; puedes cambiarla y se respeta. Ajustas idioma, modelo Whisper, FPS y formato. |
+| **2 · Referencia** | Opcional: eliges una **imagen del personaje** (identidad, no se regenera) y **3-5 escenas de ejemplo** del estilo. La IA las analiza juntas para escribir el **patrón base** (rasgos, técnica, paleta, luz) y los **prompts en inglés**. Cada proyecto tiene su `reference.<ext>` y sus `styles/style-NN.<ext>`; **Quitar** los borra del proyecto. Incluye **Probar visión** para comprobar que el modelo las ve. |
 | **3 · Guion** | Tabla de imágenes con tipo, motivo, inicio, fin y duración exacta en frames. Revisa que cada fila cuente una idea; puedes rehacer el guion con IA sin volver a transcribir. |
 | **4 · Prompts** | Genera un **patrón base** desde la referencia y un **prompt en inglés por escena**. Dos pestañas: **Por escena** (texto, tipo, motivo y prompt; edita uno a mano o regenéralo con IA) y **Bloques** (20 escenas con la instrucción de Flow, con *Copiar* y *Exportar*). El **título del vídeo** de la pestaña 1 se usa como contexto temático; nunca se escribe dentro de la imagen. Los prompts sin cambios se reutilizan: regenerar solo reescribe lo que cambió. |
 | **5 · Imágenes** | Proveedor OpenAI, lote fijo de 20 y **Generar en Flow**. |
@@ -153,12 +153,13 @@ La app transcribe con faster-whisper. Para ajustar el inicio y el fin de cada pa
 
 **Cada carpeta es un proyecto independiente.** Todo lo del proyecto vive dentro: `project.json`, `input.<ext>`, `audio.wav`, `transcript.json`, `reference.<ext>`, `styles/`, `images/`, `video.mp4`, `images.zip` y `seo.txt`. Puedes mover o copiar la carpeta y se abre igual, sin rutas externas.
 
-En `%LOCALAPPDATA%\FlowBot\ui.json` solo se guarda la configuración de la interfaz (audio, carpeta, idioma, Whisper, FPS, formato, rangos, referencia, proveedor, estilo, pestaña y tamaño de ventana) y la última carpeta.
+En `%LOCALAPPDATA%\FlowBot\ui.json` solo se guarda la configuración de la interfaz (audio, carpeta, idioma, Whisper, FPS, formato, título, proveedor, estilo, pestaña y tamaño de ventana) y la última carpeta. Las referencias no se cachean: viven en cada proyecto.
 
 - Al abrir la app se carga la última carpeta si tiene `project.json`.
 - Para abrir otro proyecto: pestaña **1 · Audio** → **Carpeta** → **Elegir…**. Si tiene `project.json`, se carga solo.
-- Para crear uno nuevo: elige un audio y una carpeta vacía, y pulsa *Transcribir y planificar*.
+- Para crear uno nuevo: elige un audio y una carpeta vacía, y pulsa *Transcribir y planificar*. Al elegir el audio, la carpeta se propone en su ubicación; si luego la cambias, se queda la tuya.
 - Si eliges una carpeta vacía, la app descarga el proyecto actual (sin borrar nada) y avisa.
+- Las **referencias** son del proyecto: al cambiar de carpeta no se arrastran las del anterior. **Quitar** borra el archivo de `reference.*` o de `styles/`.
 - La **API key** no se guarda en `ui.json`; sigue en `settings.json`/`.env`.
 - No hay lista de proyectos: la carpeta manda.
 
@@ -169,7 +170,7 @@ reloj y decide **qué palabras van juntas** en cada imagen; el código mide esos
 grupos y corta en la pausa real. La suma de frames es exactamente la del audio,
 así que no hay desfase: cada palabra pertenece a una imagen y solo a una.
 
-Rangos objetivo (se configuran en **1 · Audio**):
+Rangos fijos del guion (internos; la interfaz ya no los configura):
 
 - 0–30 s: **1–3 s** por imagen, el gancho más rápido del vídeo.
 - 30 s–2 min: **1–5 s**, siempre ágil.
