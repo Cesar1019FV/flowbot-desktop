@@ -30,6 +30,8 @@ def run_checks() -> list[Check]:
         _whisper(),
         _alignment(),
         _module("OpenAI SDK", "openai"),
+        _module("Pillow (subtítulos)", "PIL"),
+        _subtitle_font(),
         _binary("ffmpeg", config.FFMPEG),
         _binary("ffprobe", config.FFPROBE),
         _browser(),
@@ -70,6 +72,17 @@ def _alignment() -> Check:
         True,
         "no instalada (opcional: pip install -r requirements-align.txt)",
         warning=True,
+    )
+
+
+def _subtitle_font() -> Check:
+    font = Path(config.SUBTITLE_FONT)
+    if font.is_file():
+        return Check("Fuente de subtítulos", True, font.name)
+    return Check(
+        "Fuente de subtítulos",
+        False,
+        f"falta {font} (reinstala el repositorio)",
     )
 
 

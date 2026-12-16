@@ -11,7 +11,7 @@ Aplicación de escritorio en **Python** que convierte un **archivo de audio** en
 2. reparte el audio en slots con duración exacta (programación dinámica sobre pausas),
 3. genera un prompt **en inglés** por slot (Ollama Cloud con el SDK de OpenAI),
 4. genera las imágenes en **Google Flow** a través de **flow-mcp** (Node, Chrome con CDP) o en modo manual,
-5. exporta ZIP, renderiza el vídeo con ffmpeg **bajo demanda** y redacta SEO.
+5. exporta ZIP, renderiza el vídeo con ffmpeg **bajo demanda** (con subtítulos animados si se eligen) y redacta SEO.
 
 FlowBot no expone ningún servidor web; solo consume la API local de flow-mcp. No hay instalador y no hay módulo de login propio: la sesión de Google vive en el perfil de flow-mcp.
 
@@ -33,6 +33,7 @@ FlowBot no expone ningún servidor web; solo consume la API local de flow-mcp. N
 14. **Las imágenes van por el agente de Flow.** `POST /api/agent` manda el guion entero: el agente escribe y pulsa Start una vez. El toggle del agente se queda **encendido**. Con `FLOW_MCP_AGENT_SETTINGS=confirm` no se toca el aspecto; el modelo y x1 solo se tocan si se pide un modelo concreto. El flujo principal pide `Nano Banana 2.1` por defecto al empezar (`FLOW_MCP_AGENT_MODEL`, vacío = el que tenga Flow) para evitar la cuota de Nano Banana 3. El **personaje** es una imagen ya hecha que sube el usuario: no se genera ni se redibuja. Se adjunta al compositor como ingrediente `host` en todas las escenas. Las **escenas de ejemplo** (3-5) se adjuntan como `style-1…N` solo para paleta, línea, sombreado y render; nunca para copiar su sujeto, pose o fondo (`FLOW_MCP_STYLE_REFS`). Ambas se suben una vez y se reutilizan con `asset:<nombre>`. El prompt principal pide que cada imagen se llame `scene-NN` con su número global de escena; al terminar la generación, flow-mcp envía en la misma sesión un segundo prompt en inglés para renombrar las últimas imágenes generadas a `scene-NN`, espera, verifica los nombres en la rejilla y solo entonces descarga: el nombre manda (nunca se adivina por el título resumen ni por el orden de la rejilla) y, si no se puede verificar, avisa sin mezclar escenas. La descarga es **un solo ZIP** por el menú del proyecto (*More options → Download project*), descomprimido y guardado con el nombre `scene-NN` de cada escena. Si el modelo del agente agota su cuota diaria, flow-mcp pulsa la opción *Switch to … for all N* y sigue. El composer clásico exige apagar el agente, así que no se usa para imágenes. Ese comportamiento es un parche local de flow-mcp (`flow-mcp/src/flow.ts`) guardado en `docs/flow-mcp-agent-mode.patch`; al actualizar flow-mcp hay que reaplicarlo y `npm run build`. La procedencia y el procedimiento están en `docs/flow-mcp-upstream.md`.
 15. **Los bloques agrupan siempre 20 escenas.** Cada bloque empieza con la instrucción para el agente de Flow y sigue con una línea `s001: descripción` por escena. El patrón base (descripción fiel de la referencia + estilo + paleta + luz) va dentro de cada línea, no como párrafo aparte. El tamaño es 20 también en la ruta automática de Flow; el último bloque absorbe el resto. El texto en inglés dentro de la imagen está permitido con límites.
 16. **La carpeta es el proyecto.** Todo vive dentro de la carpeta del proyecto y `project.json` guarda rutas relativas. Mover o copiar la carpeta no cambia dónde se escribe: al cargarla, esa carpeta manda.
+17. **Los subtítulos salen de la transcripción.** El texto quemado se reparte con las palabras y tiempos de `transcript.json`; ningún modelo decide cortes ni escribe frames. Son opt-in, viven en `project.json` y la muestra se pinta fuera del proyecto sin tocar el vídeo ni gastar créditos.
 
 ## 3. Mapa de archivos y responsabilidades
 
@@ -62,6 +63,8 @@ FlowBot no expone ningún servidor web; solo consume la API local de flow-mcp. N
 | `src/media/probe.py` | Metadatos con ffprobe | `config` |
 | `src/media/ffmpeg.py` | Ejecutar ffmpeg y parsear progreso | `config`, `errors` |
 | `src/media/stills.py` | Render en una pasada con concat y audio; segmentos solo para Ken Burns | `media/ffmpeg` |
+| `src/media/subs_layout.py` | Palabras + estilo → estados de subtítulo con coordenadas y tiempos | `plan/models`, `config` |
+| `src/media/subs_render.py` | PNG por estado, lista del concat, `.srt` y fotos de muestra | `plan/models`, `media/subs_layout`, `config`, `errors` |
 | `src/export/zip.py` | ZIP con imágenes, plan, prompts, SEO, CSV | `plan/models` |
 | `src/flow/service.py` | Cliente HTTP de flow-mcp y arranque de su servicio | `config`, `errors` + stdlib |
 | `src/flow/images.py` | Preparar escenas, adjuntar la referencia, esperar y copiar las imágenes de Flow | `flow/service`, `config` |
@@ -82,6 +85,7 @@ FlowBot no expone ningún servidor web; solo consume la API local de flow-mcp. N
 | `whisperx` / `torch` / `transformers` | `src/speech/align.py` | resto |
 | `multiprocessing` | `src/speech/transcribe.py` | resto |
 | `subprocess` | `src/media/ffmpeg.py`, `src/media/audio.py`, `src/checks.py`, `src/flow/service.py` | `ui/`, `plan/` |
+| `PIL` (Pillow) | `src/media/subs_layout.py`, `src/media/subs_render.py` | resto (`ui/` usa `tk.PhotoImage`) |
 | `threading` / `queue` | `src/ui/worker.py` y el `Event` que recibe `runner` | `flow/`, `media/`, `plan/`, `ui/window.py` |
 | `tkinter` | `src/ui/` | `flow/`, `media/`, `plan/`, `runner.py` |
 | E/S de disco | `src/plan/store.py`, `src/ui/state.py`, `src/media/*`, `src/export/*`, `src/flow/images.py` (copiar la imagen descargada) | `flow/` salvo esa copia |
@@ -100,6 +104,7 @@ def make_zip(work_dir: str, emit: Emit, stop: Stop) -> None
 def generate_seo(work_dir: str, emit: Emit, stop: Stop) -> None
 def render_video(work_dir: str, emit: Emit, stop: Stop) -> None   # solo explícito
 def regenerate_prompt(job: tuple[str, str], emit: Emit, stop: Stop) -> None  # job = (carpeta, slot_id)
+def preview_subtitles(job: tuple[str, dict] | str, emit: Emit, stop: Stop) -> None  # fotos de muestra
 
 # src/ui/worker.py
 Worker.start(fn, work_dir); Worker.stop(); Worker.drain() -> list[dict]
@@ -147,7 +152,21 @@ build_blocks(project) -> list[Block]
 
 # src/media/stills.py
 Still(image, frames, label)
-render(stills, audio, out, fps, size, on_pct, log, ken_burns=False)
+render(stills, audio, out, fps, size, on_pct, log, ken_burns=False, overlay=None)
+# overlay = lista del demuxer concat con los PNG de subtítulos: se quema en la
+# misma pasada, como última rama del filter_complex.
+exact_filter(stills, size, overlay=None, fps=60.0) -> str
+
+# src/media/subs_layout.py
+resolve(style, width, height) -> Resolved
+Layout(size, style).states(words, duration) -> list[SubState]
+normalise(states, duration) -> list[SubState]   # sin solapes, sin salirse del vídeo
+
+# src/media/subs_render.py
+render_states(states, style, size, folder, stop, on_progress) -> list[Path]
+overlay_list(path, states, pngs, duration, blank) -> Path
+write_srt(words, path) -> Path
+preview(background, words, style, size, at) -> list[Sample]   # 4 fotos de muestra
 
 # src/flow/service.py
 ensure_server(log=None); status(detailed=False); new_project(title)
@@ -175,6 +194,7 @@ state.load() -> dict ; state.save(data) -> None
 ```json
 {"type":"log","msg":"..."}
 {"type":"progress","pct":42.5,"label":"Imagen 3/12"}
+{"type":"preview","paths":["..."],"labels":["..."],"modes":["..."],"pop":[true]}
 {"type":"error","msg":"...","code":"NO_CREDITS","fatal":true}
 {"type":"done","msg":"...","path":"..."}
 {"type":"done","msg":"...","paths":["..."]}
@@ -204,6 +224,10 @@ Añadir un tipo de evento exige: emitirlo en `src/runner.py`, manejarlo en `src/
 | Cambiar el proveedor, base URL o modelo por defecto | `.env` o `src/config.py` (`LLM_BASE_URL`, `LLM_MODEL`) |
 | Cambiar resolución, fps, CRF | `src/config.py` |
 | Cambiar el render o los filtros | `src/media/stills.py` |
+| Cambiar los tipos de subtítulo o su reparto | `src/media/subs_layout.py` |
+| Cambiar el aspecto de los subtítulos (presets, colores, pop) | `src/config.py` (`SUBTITLE_PRESETS`) + `src/media/subs_render.py` |
+| Cambiar la muestra de subtítulos | `src/media/subs_render.py` (`preview`) + `src/ui/pages/output.py` |
+| Exportar `.srt` | `src/media/subs_render.py` (`write_srt`) |
 | Cambiar el resume de imágenes | `src/plan/store.py` |
 | Cambiar la ventana o añadir un paso | `src/ui/pages/` + `src/runner.py` |
 | Cambiar las referencias del proyecto | `src/ui/pages/reference.py` + `src/plan/store.py` (`save_reference`, `save_style_images`, `clear_*`) |
@@ -285,6 +309,7 @@ escribe en la UI; no es una credencial de Google y no hay gestor de contraseñas
 %LOCALAPPDATA%\FlowBot\
 ├─ settings.json             API key y ajustes del proveedor de IA (texto plano)
 ├─ ui.json                   caché de configuración de la interfaz y última carpeta
+├─ previews\muestra_*.png    fotos de muestra de subtítulos (se regeneran)
 └─ logs\flow-mcp.log         salida del servicio flow-mcp
 
 <usuario>\.flow-mcp\
@@ -305,9 +330,13 @@ escribe en la UI; no es una credencial de Google y no hay gestor de contraseñas
 ├─ prompts_bloque_01.txt …    solo en modo manual (instrucción de Flow + 20 escenas)
 ├─ segments\ (temporal)      solo con Ken Burns; se borra al terminar
 ├─ video.mp4                 render explícito
+├─ video.srt                 solo si pides el .srt; se incluye en el ZIP
 ├─ images.zip                imágenes + plan + prompts + SEO + CSV
 └─ seo.txt                   título, descripción y keywords
 ```
+
+Las fotos de muestra de subtítulos **no** viven en el proyecto: se escriben en
+`%LOCALAPPDATA%\FlowBot\previews\` y se reemplazan cada vez que pulsas *Ver muestra*.
 
 - Ids de slot: `s001`, `s002`… en orden temporal.
 - Guardado con `tmp` + `os.replace` (atómico).
@@ -332,6 +361,7 @@ escribe en la UI; no es una credencial de Google y no hay gestor de contraseñas
 14. ¿El personaje se usa como imagen ya hecha (sin generarlo) y las escenas de ejemplo solo como ancla de estilo, nunca de sujeto ni composición?
 15. ¿La carpeta sigue siendo el proyecto y `project.json` no guarda rutas absolutas?
 16. ¿El commit sigue Conventional Commits (§13)?
+17. ¿Los subtítulos se reparten con `transcript.json`, siguen siendo opt-in en `project.json` y la muestra se escribe fuera del proyecto?
 
 ## 13. Commits (Conventional Commits, in English)
 

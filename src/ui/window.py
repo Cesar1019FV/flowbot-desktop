@@ -119,6 +119,7 @@ class MainWindow:
         self.reference_page.restore(data.get("reference") or {})
         self.prompts_page.restore(data.get("prompts") or {})
         self.images_page.restore(data.get("images") or {})
+        self.output_page.restore(data.get("output") or {})
 
         try:
             index = int(data.get("last_tab", 0) or 0)
@@ -190,6 +191,7 @@ class MainWindow:
             "reference": self.reference_page.snapshot(),
             "prompts": self.prompts_page.snapshot(),
             "images": images,
+            "output": self.output_page.snapshot(),
         }
 
     def _save_ui(self) -> None:
@@ -263,6 +265,7 @@ class MainWindow:
             self.input_page.apply_project(self.project)
             self.reference_page.apply_project(self.project)
             self.images_page.apply_project(self.project)
+            self.output_page.apply_style(self.project.subtitles)
         if remember:
             self.remember_project(work)
         if save:
@@ -338,6 +341,8 @@ class MainWindow:
             self.log.append(str(event.get("msg", "")))
         elif kind == "progress":
             self.progress.set(event.get("pct") or 0, event.get("label"))
+        elif kind == "preview":
+            self.output_page.show_preview(event)
         elif kind == "error":
             self.log.append(f"ERROR: {event.get('msg', '')}")
             messagebox.showerror("Error", str(event.get("msg", "")))

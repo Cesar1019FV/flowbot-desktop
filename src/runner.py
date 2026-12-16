@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+import tempfile
 import threading
 from collections import Counter
 from pathlib import Path
@@ -33,12 +35,21 @@ from export import zip as zip_export
 from flow import images as flow_images, manual, service
 from llm.base import create as create_llm
 from media import audio, stills
+from media import subs_layout, subs_render
 from plan import beats as beats_plan
 from plan import blocks as block_plan
 from plan import prompts as prompt_plan
 from plan import rhythm as rhythm_plan
 from plan import store, timeline
-from plan.models import MAX_STYLE_IMAGES, Project, Seo, Slot, Transcript
+from plan.models import (
+    MAX_STYLE_IMAGES,
+    Project,
+    Seo,
+    Slot,
+    SubtitleStyle,
+    Transcript,
+    Word,
+)
 from speech import align as word_align
 from speech import transcribe as transcriber
 
@@ -406,6 +417,9 @@ def generate_seo(work_dir: str, emit: Emit, stop: Stop) -> None:
     emit({"type": "done", "msg": "Descripción y keywords listas.", "path": str(project.seo_path)})
 
 
+SUBS_PCT = 18.0   # % del progreso que ocupa pintar los PNGs de subtítulos
+
+
 def render_video(work_dir: str, emit: Emit, stop: Stop) -> None:
     """Etapa explícita: es la única que tarda minutos."""
     project = _load(work_dir)
@@ -429,28 +443,142 @@ def render_video(work_dir: str, emit: Emit, stop: Stop) -> None:
         f"Montando el vídeo en una sola pasada: {len(items)} imágenes · "
         f"{total_frames} frames · {total_seconds:.1f} s…"
     )
+
+    style = project.subtitles
+    words: list[Word] = []
+    overlay: Path | None = None
+    subs_temp: Path | None = None
+    if style.enabled:
+        words = store.load_transcript(project).words
+        overlay, subs_temp = _overlay_for(
+            project, words, total_seconds, stop, progress, log
+        )
+
     last = -1
 
     def on_pct(pct: float) -> None:
         nonlocal last
         pct = max(0.0, min(100.0, pct))
+        overall = pct if overlay is None else SUBS_PCT + pct * (100 - SUBS_PCT) / 100
         seconds = total_seconds * pct / 100
-        progress(pct, f"Vídeo {pct:.0f}% · {seconds:.0f}/{total_seconds:.0f} s")
+        progress(overall, f"Vídeo {pct:.0f}% · {seconds:.0f}/{total_seconds:.0f} s")
         step = int(pct // 10)
         if step > last:
             last = step
             log(f"Render {pct:.0f}% · {seconds:.1f}/{total_seconds:.1f} s")
 
-    out = stills.render(
-        items,
-        project.audio_path,
-        project.video_path,
-        project.fps,
-        (project.width, project.height),
-        on_pct=on_pct,
-        log=log,
+    try:
+        out = stills.render(
+            items,
+            project.audio_path,
+            project.video_path,
+            project.fps,
+            (project.width, project.height),
+            on_pct=on_pct,
+            log=log,
+            overlay=overlay,
+        )
+    finally:
+        if subs_temp is not None:
+            shutil.rmtree(subs_temp, ignore_errors=True)
+
+    extra = ""
+    if style.enabled and style.export_srt and words:
+        srt = subs_render.write_srt(words, project.srt_path)
+        log(f"Subtítulos en texto: {srt.name}")
+        extra = f" · {srt.name}"
+    emit({"type": "done", "msg": f"Vídeo creado: {out.name}{extra}", "path": str(out)})
+
+
+def _overlay_for(
+    project: Project,
+    words: list[Word],
+    duration: float,
+    stop: Stop,
+    progress: Progress,
+    log: Log,
+) -> tuple[Path, Path]:
+    """Pinta los subtítulos y devuelve (lista de concat, carpeta temporal)."""
+    if not words:
+        raise PlanError(
+            "la transcripción no tiene palabras: vuelve a ejecutar el guion antes de subtitular"
+        )
+    style = project.subtitles
+    size = (project.width, project.height)
+    resolved = subs_layout.resolve(style, *size)
+    states = subs_layout.Layout(size, resolved).states(words, duration)
+    if not states:
+        raise PlanError("no se pudo repartir ningún subtítulo en el vídeo")
+
+    temp = Path(tempfile.mkdtemp(prefix="flowbot_subs_"))
+    log(
+        f"Subtítulos {style.mode} · {len(states)} estados · "
+        f"'{config.SUBTITLE_PRESET_LABELS.get(style.preset, style.preset)}'"
     )
-    emit({"type": "done", "msg": f"Vídeo creado: {out.name}", "path": str(out)})
+
+    def report(done: int, total: int) -> None:
+        progress(SUBS_PCT * done / max(1, total), f"Subtítulos {done}/{total}")
+
+    try:
+        pngs = subs_render.render_states(states, resolved, size, temp, stop, report)
+        blank = subs_render.blank_png(temp, size)
+        listing = subs_render.overlay_list(
+            temp / "subtitulos.txt", states, pngs, duration, blank
+        )
+    except BaseException:  # noqa: BLE001 - se limpia el temporal también al interrumpir
+        shutil.rmtree(temp, ignore_errors=True)
+        raise
+    progress(SUBS_PCT, "Subtítulos listos")
+    return listing, temp
+
+
+def preview_subtitles(job: Any, emit: Emit, stop: Stop) -> None:
+    """Fotos de muestra de los cuatro tipos de subtítulo (no toca el vídeo).
+
+    `job` = (carpeta del proyecto, ajustes de la pestaña de salida).
+    """
+    work_dir, overrides = job if isinstance(job, (tuple, list)) else (job, {})
+    project = _load(str(work_dir))
+    words = store.load_transcript(project).words
+    style = (
+        SubtitleStyle.from_dict(dict(overrides))
+        if overrides
+        else project.subtitles.copy()
+    )
+    style.enabled = True
+
+    size = config.PREVIEW_SIZES.get(project.aspect) or config.PREVIEW_SIZES["16:9"]
+    at = sum(slot.duration for slot in project.slots) * config.PREVIEW_SUBSAMPLE
+    samples = subs_render.preview(
+        _preview_background(project, at), words, style, size, at
+    )
+    emit(
+        {
+            "type": "preview",
+            "paths": [str(sample.path) for sample in samples],
+            "labels": [sample.label for sample in samples],
+            "modes": [sample.mode for sample in samples],
+            "pop": [sample.pop for sample in samples],
+        }
+    )
+    emit(
+        {
+            "type": "done",
+            "msg": f"Muestra lista: {len(samples)} fotos en {config.PREVIEW_DIR}",
+            "path": str(config.PREVIEW_DIR),
+        }
+    )
+
+
+def _preview_background(project: Project, at: float) -> Path | None:
+    """La imagen del plan que cubre ese momento (o la primera que exista)."""
+    for slot in project.slots:
+        if slot.start <= at < slot.end and store.image_exists(project, slot):
+            return project.image_path(slot)
+    for slot in project.slots:
+        if store.image_exists(project, slot):
+            return project.image_path(slot)
+    return None
 
 
 def test_llm(work_dir: Any, emit: Emit, stop: Stop) -> None:
@@ -643,6 +771,7 @@ STEPS = {
     "zip": make_zip,
     "video": render_video,
     "seo": generate_seo,
+    "preview": preview_subtitles,
 }
 
 

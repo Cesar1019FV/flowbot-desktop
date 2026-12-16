@@ -59,6 +59,7 @@ project.json
 transcript.json
 audio.wav
 video.mp4
+video.srt
 images.zip
 seo.txt
 segments/

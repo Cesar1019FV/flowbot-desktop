@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -288,6 +288,97 @@ class Seo:
         )
 
 
+# ---------------------------------------------------------- subtítulos
+@dataclass
+class SubtitleStyle:
+    """Cómo se queman los subtítulos en el vídeo.
+
+    Un campo vacío o `None` significa «lo que diga el preset»: solo se guarda
+    lo que el usuario ha cambiado de verdad.
+    """
+
+    enabled: bool = False
+    mode: str = "karaoke"
+    preset: str = "tiktok"
+    font_size: int | None = None
+    font_color: str = ""
+    highlight_color: str = ""
+    outline_color: str = ""
+    outline_width: int | None = None
+    shadow_color: str = ""
+    shadow_offset: int | None = None
+    highlight_size: int | None = None   # None = sin efecto pop
+    uppercase: bool = False
+    max_lines: int | None = None
+    words_per_line: int | None = None
+    words_per_chunk: int | None = None
+    position: str = ""
+    margin_x: int | None = None
+    margin_y: int | None = None
+    export_srt: bool = False
+
+    def copy(self) -> "SubtitleStyle":
+        return replace(self)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "mode": self.mode,
+            "preset": self.preset,
+            "font_size": self.font_size,
+            "font_color": self.font_color,
+            "highlight_color": self.highlight_color,
+            "outline_color": self.outline_color,
+            "outline_width": self.outline_width,
+            "shadow_color": self.shadow_color,
+            "shadow_offset": self.shadow_offset,
+            "highlight_size": self.highlight_size,
+            "uppercase": self.uppercase,
+            "max_lines": self.max_lines,
+            "words_per_line": self.words_per_line,
+            "words_per_chunk": self.words_per_chunk,
+            "position": self.position,
+            "margin_x": self.margin_x,
+            "margin_y": self.margin_y,
+            "export_srt": self.export_srt,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "SubtitleStyle":
+        data = data or {}
+        return cls(
+            enabled=bool(data.get("enabled", False)),
+            mode=str(data.get("mode") or "karaoke"),
+            preset=str(data.get("preset") or "tiktok"),
+            font_size=_opt_int(data.get("font_size")),
+            font_color=str(data.get("font_color") or ""),
+            highlight_color=str(data.get("highlight_color") or ""),
+            outline_color=str(data.get("outline_color") or ""),
+            outline_width=_opt_int(data.get("outline_width")),
+            shadow_color=str(data.get("shadow_color") or ""),
+            shadow_offset=_opt_int(data.get("shadow_offset")),
+            highlight_size=_opt_int(data.get("highlight_size")),
+            uppercase=bool(data.get("uppercase", False)),
+            max_lines=_opt_int(data.get("max_lines")),
+            words_per_line=_opt_int(data.get("words_per_line")),
+            words_per_chunk=_opt_int(data.get("words_per_chunk")),
+            position=str(data.get("position") or ""),
+            margin_x=_opt_int(data.get("margin_x")),
+            margin_y=_opt_int(data.get("margin_y")),
+            export_srt=bool(data.get("export_srt", False)),
+        )
+
+
+def _opt_int(value: Any) -> int | None:
+    """Convierte un número opcional; vacío o ilegible cuentan como «sin fijar»."""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 # ------------------------------------------------------------------- proyecto
 @dataclass
 class Project:
@@ -317,6 +408,7 @@ class Project:
     rhythm_key: str = ""
     plan_source: str = ""   # "ai" si el guion lo cortó la IA, "local" si fue el planificador
     seo: Seo = field(default_factory=Seo)
+    subtitles: SubtitleStyle = field(default_factory=SubtitleStyle)
 
     # ------------------------------------------------------------- rutas
     @property
@@ -342,6 +434,10 @@ class Project:
     @property
     def video_path(self) -> Path:
         return self.work_dir / "video.mp4"
+
+    @property
+    def srt_path(self) -> Path:
+        return self.work_dir / "video.srt"
 
     @property
     def zip_path(self) -> Path:
@@ -373,7 +469,7 @@ class Project:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "version": 9,
+            "version": 10,
             "input_path": self._store_path(self.input_path),
             "reference_image": self._store_path(self.reference_image),
             "style_images": [self._store_path(path) for path in self.style_images],
@@ -399,6 +495,7 @@ class Project:
             "rhythm_key": self.rhythm_key,
             "plan_source": self.plan_source,
             "seo": self.seo.to_dict(),
+            "subtitles": self.subtitles.to_dict(),
         }
 
     @classmethod
@@ -444,4 +541,5 @@ class Project:
             rhythm_key=str(data.get("rhythm_key", "")),
             plan_source=str(data.get("plan_source", "")),
             seo=Seo.from_dict(data.get("seo")),
+            subtitles=SubtitleStyle.from_dict(data.get("subtitles")),
         )

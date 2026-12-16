@@ -61,8 +61,17 @@ def segment_args(
     ]
 
 
-def exact_filter(stills: Sequence[Still], size: tuple[int, int]) -> str:
-    """Filtro que recorta cada imagen a sus frames exactos y las concatena."""
+def exact_filter(
+    stills: Sequence[Still],
+    size: tuple[int, int],
+    overlay: int | None = None,
+    fps: float = 60.0,
+) -> str:
+    """Filtro que recorta cada imagen a sus frames exactos y las concatena.
+
+    Con `overlay` (índice de la entrada del concat de subtítulos) la última
+    rama quema el texto transparente encima del montaje.
+    """
     if not stills:
         raise MediaFailed("no hay imágenes para montar")
     width, height = size
@@ -77,12 +86,26 @@ def exact_filter(stills: Sequence[Still], size: tuple[int, int]) -> str:
             f"trim=end_frame={still.frames},setpts=PTS-STARTPTS[v{index}]"
         )
         labels.append(f"[v{index}]")
+
     if len(stills) == 1:
-        chains.append("[v0]format=yuv420p[v]")
+        body = "[v0]"
+        glue = ""
     else:
-        chains.append(
-            f"{''.join(labels)}concat=n={len(stills)}:v=1:a=0,format=yuv420p[v]"
-        )
+        body = f"{''.join(labels)}concat=n={len(stills)}:v=1:a=0"
+        glue = ","
+
+    if overlay is None:
+        chains.append(f"{body}{glue}format=yuv420p[v]")
+        return ";\n".join(chains) + "\n"
+
+    chains.append(f"{body}{glue}format=yuv420p[vbase]")
+    chains.append(
+        f"[{overlay}:v]fps={fps:g},"
+        f"scale={width}:{height},format=yuva420p,setpts=PTS-STARTPTS[sub]"
+    )
+    chains.append(
+        "[vbase][sub]overlay=0:0:eof_action=pass:repeatlast=0,format=yuv420p[v]"
+    )
     return ";\n".join(chains) + "\n"
 
 
@@ -111,12 +134,16 @@ def render_args(
     total_seconds: float,
     total_frames: int,
     filter_script: Path,
+    overlay: Path | None = None,
 ) -> list[str]:
     """Argumentos de ffmpeg para montar todas las imágenes y el audio una vez."""
-    audio_index = len(stills)
+    inputs = still_inputs(stills, fps)
+    if overlay is not None:
+        inputs.extend(["-f", "concat", "-safe", "0", "-i", str(overlay)])
+    audio_index = len(stills) + (1 if overlay is not None else 0)
+    inputs.extend(["-i", str(audio)])
     return [
-        *still_inputs(stills, fps),
-        "-i", str(audio),
+        *inputs,
         "-filter_complex_script", str(filter_script),
         "-map", "[v]",
         "-map", f"{audio_index}:a:0",
@@ -142,19 +169,22 @@ def _render_exact(
     size: tuple[int, int],
     on_pct: Pct | None,
     log: Log,
+    overlay: Path | None = None,
 ) -> Path:
     filters = out.parent / "render_filters.txt"
     total_frames = sum(still.frames for still in stills)
     total_seconds = total_frames / fps
-    filters.write_text(exact_filter(stills, size), encoding="utf-8")
+    index = len(stills) if overlay is not None else None
+    filters.write_text(exact_filter(stills, size, index, fps), encoding="utf-8")
     log(
         f"Render exacto en una pasada: {len(stills)} imágenes · "
         f"{total_frames} frames · {total_seconds:.2f} s"
+        + (" · subtítulos quemados" if overlay is not None else "")
     )
     try:
         ffmpeg.run(
             render_args(
-                stills, audio, out, fps, total_seconds, total_frames, filters
+                stills, audio, out, fps, total_seconds, total_frames, filters, overlay
             ),
             total_seconds=total_seconds,
             on_pct=on_pct,
@@ -236,6 +266,7 @@ def render(
     on_pct: Pct | None = None,
     log: Log | None = None,
     ken_burns: bool = False,
+    overlay: Path | None = None,
 ) -> Path:
     if not stills:
         raise MediaFailed("no hay imágenes para montar")
@@ -250,13 +281,24 @@ def render(
         if not Path(still.image).exists():
             raise MediaFailed(f"falta la imagen {Path(still.image).name}")
 
+    if overlay is not None:
+        overlay = Path(overlay)
+        if not overlay.exists():
+            raise MediaFailed("falta la lista de subtítulos para quemar")
+        if ken_burns:
+            raise MediaFailed(
+                "los subtítulos no se pueden quemar junto a Ken Burns; usa uno de los dos"
+            )
+
     # Limpia restos de renders anteriores.
     shutil.rmtree(out.parent / "segments", ignore_errors=True)
 
     if ken_burns:
         result = _render_segments(stills, audio, out, fps, size, on_pct, log, True)
     else:
-        result = _render_exact(stills, audio, out, fps, size, on_pct, log)
+        result = _render_exact(
+            stills, audio, out, fps, size, on_pct, log, overlay
+        )
 
     if not result.exists() or result.stat().st_size == 0:
         raise MediaFailed("el vídeo final no se ha creado")

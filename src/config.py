@@ -165,3 +165,86 @@ def flow_mcp_fresh_project() -> bool:
 def flow_mcp_style_refs() -> bool:
     """Adjunta las escenas de ejemplo al agente de Flow como ancla de estilo."""
     return _flag("FLOW_MCP_STYLE_REFS", True)
+
+
+# --------------------------------------------------------------- subtítulos
+# Puertos de KillerSubtitles (MIT, Glen Rhodes) adaptados al plan de FlowBot.
+SUBTITLE_FONT = (
+    Path(__file__).resolve().parent / "media" / "assets" / "fonts" / "Montserrat-ExtraBold.ttf"
+)
+SUBTITLE_FONT_SIZE_FRAC = 0.05      # 5 % de la altura si no se fija tamaño
+SUBTITLE_POP_FACTOR = 1.3          # tamaño de la palabra resaltada con «pop»
+
+SUBTITLE_MODE_LABELS = {
+    "karaoke": "Karaoke · el texto se acumula",
+    "word": "Palabra a palabra",
+    "chunk": "Bloque de 3-5 palabras",
+}
+SUBTITLE_MODES = tuple(SUBTITLE_MODE_LABELS)
+SUBTITLE_POSITIONS = ("top", "upper", "center", "lower", "bottom")
+SUBTITLE_POSITION_LABELS = {
+    "top": "Arriba",
+    "upper": "Tercio superior",
+    "center": "Centro",
+    "lower": "Tercio inferior",
+    "bottom": "Abajo",
+}
+
+# Cada preset solo fija valores por defecto; lo que el usuario toque manda.
+SUBTITLE_PRESETS: dict[str, dict[str, Any]] = {
+    "tiktok": {
+        "font_size_frac": 0.050,
+        "margin_x_frac": 0.08,
+        "margin_y_frac": 0.05,
+        "position": "lower",
+        "outline_width": 5,
+        "shadow_offset": 2,
+        "font_color": "#FFFFFF",
+        "highlight_color": "#FFD700",
+        "outline_color": "#000000",
+        "shadow_color": "#000000",
+        "max_lines": 3,
+        "words_per_line": 0,
+        "words_per_chunk": 3,
+    },
+    "reels": {
+        "font_size_frac": 0.048,
+        "margin_x_frac": 0.10,
+        "margin_y_frac": 0.05,
+        "position": "lower",
+        "outline_width": 4,
+        "shadow_offset": 2,
+        "font_color": "#FFFFFF",
+        "highlight_color": "#00E5FF",
+        "outline_color": "#000000",
+        "shadow_color": "#000000",
+        "max_lines": 3,
+        "words_per_line": 0,
+        "words_per_chunk": 3,
+    },
+    "shorts": {
+        "font_size_frac": 0.045,
+        "margin_x_frac": 0.10,
+        "margin_y_frac": 0.05,
+        "position": "center",
+        "outline_width": 4,
+        "shadow_offset": 2,
+        "font_color": "#FFFFFF",
+        "highlight_color": "#FFEB3B",
+        "outline_color": "#000000",
+        "shadow_color": "#000000",
+        "max_lines": 2,
+        "words_per_line": 0,
+        "words_per_chunk": 3,
+    },
+}
+SUBTITLE_PRESET_LABELS = {
+    "tiktok": "TikTok · dorado",
+    "reels": "Reels · cian",
+    "shorts": "Shorts · amarillo",
+}
+
+PREVIEW_DIR = BASE_DIR / "previews"
+PREVIEW_SIZES = {"16:9": (480, 270), "9:16": (270, 480)}
+PREVIEW_SUBSAMPLE = 0.40           # punto del audio que se usa en la muestra
+SRT_WORDS_PER_BLOCK = 8

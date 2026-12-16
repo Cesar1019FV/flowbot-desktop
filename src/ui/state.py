@@ -39,6 +39,7 @@ DEFAULTS: dict[str, Any] = {
         "batch": str(config.BATCH_SIZE),
         "style": "",
     },
+    "output": {},
 }
 
 

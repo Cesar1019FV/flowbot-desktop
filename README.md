@@ -6,7 +6,7 @@ Convierte un **archivo de audio** en un vídeo de imágenes sincronizadas:
 2. corta el audio en imágenes con IA (una idea por imagen) y duración exacta en frames,
 3. genera un **prompt en inglés** por imagen con IA (cualquier API compatible con OpenAI),
 4. genera las imágenes en **Google Flow** (automático) o te las pide por lotes (manual),
-5. exporta **ZIP**, monta el **vídeo con el audio** y redacta **descripción + keywords SEO**.
+5. exporta **ZIP**, monta el **vídeo con el audio** (con subtítulos animados si los eliges) y redacta **descripción + keywords SEO**.
 
 El vídeo **solo se renderiza cuando pulsas el botón**: una sola pasada con los frames exactos del guion y el audio.
 
@@ -105,12 +105,12 @@ con más precisión. La app funciona sin él.
 | **3 · Guion** | Tabla de imágenes con tipo, motivo, inicio, fin y duración exacta en frames. Revisa que cada fila cuente una idea; puedes rehacer el guion con IA sin volver a transcribir. |
 | **4 · Prompts** | Genera un **patrón base** desde la referencia y un **prompt en inglés por escena**. Dos pestañas: **Por escena** (texto, tipo, motivo y prompt; edita uno a mano o regenéralo con IA) y **Bloques** (20 escenas con la instrucción de Flow, con *Copiar* y *Exportar*). El **título del vídeo** de la pestaña 1 se usa como contexto temático; nunca se escribe dentro de la imagen. Los prompts sin cambios se reutilizan: regenerar solo reescribe lo que cambió. |
 | **5 · Imágenes** | Proveedor OpenAI, lote fijo de 20 y **Generar en Flow**. |
-| **6 · Salida** | **Crear ZIP**, **Obtener vídeo con audio** (solo al pulsarlo) y **Generar SEO**. El SEO usa el título del vídeo como enfoque. |
+| **6 · Salida** | **Crear ZIP**, **Obtener vídeo con audio** (solo al pulsarlo, con los **subtítulos** que elijas) y **Generar SEO**. El SEO usa el título del vídeo como enfoque. |
 
 Detalles que conviene saber:
 
 - **Audio**: es la entrada del producto; no hace falta vídeo. Se normaliza a WAV mono 16 kHz.
-- **Carpeta del proyecto**: una carpeta por vídeo. Ahí viven `project.json`, `input.<ext>`, `audio.wav`, `transcript.json`, `reference.<ext>` (personaje), `styles\style-NN.<ext>` (ejemplos), `prompts_bloque_01.txt`… (si exportas), `images/`, `video.mp4`, `images.zip` y `seo.txt`.
+- **Carpeta del proyecto**: una carpeta por vídeo. Ahí viven `project.json`, `input.<ext>`, `audio.wav`, `transcript.json`, `reference.<ext>` (personaje), `styles\style-NN.<ext>` (ejemplos), `prompts_bloque_01.txt`… (si exportas), `images/`, `video.mp4`, `video.srt` (si lo pides), `images.zip` y `seo.txt`.
 - **Referencias**: el **personaje** y las **3-5 escenas de ejemplo** se envían al modelo de visión como base64 (png/jpg/jpeg/webp) en una sola llamada. La app genera un **patrón base** con los rasgos del personaje, la técnica, la paleta, la luz y el render de los ejemplos; ese patrón se repite al inicio de cada prompt. Con `FLOW_MCP_STYLE_REFS=1` el personaje (`host`) y los ejemplos (`style-1…N`) se adjuntan al agente de Flow una vez y se reutilizan con `asset:`; los ejemplos son solo ancla de estilo, nunca de sujeto ni composición.
 - **Bloques de prompts**: cada bloque cubre **20 escenas**, empieza con la instrucción para Flow y contiene una línea `s001: prompt` por imagen. El patrón base va dentro de cada línea. Con 100 imágenes salen 5 bloques; con 103, 6 (20 × 5 + 3); con 300, 15. El último bloque absorbe el resto.
 - **Prompts por escena**: la IA recibe el tipo de escena (`hook`, `list`, `number`, `question`, `contrast`…) y el motivo del corte, y elige el encuadre en consecuencia. Un prompt sin cambios se reutiliza: editar una escena solo reescribe esa escena y sus vecinas, sin volver a llamar a la IA para las demás.
@@ -198,6 +198,41 @@ espera a Whisper); si la IA falla, se usa el reparto local por pausas y ritmo.
 Detalle técnico: la IA devuelve rangos de palabras (`from`/`to`), nunca segundos
 ni frames. Eso es lo que mantiene la sincronía perfecta con el audio.
 
+## Subtítulos quemados (opcional)
+
+En **6 · Salida** hay una tarjeta para quemar subtítulos animados estilo TikTok
+dentro del vídeo. Los tiempos no se inventan: salen de `transcript.json`, las
+mismas palabras con su reloj que ya usa el guion. Por eso **no vuelve a
+transcribir, no llama a la IA y no gasta créditos**.
+
+| Tipo | Cómo se ve |
+|---|---|
+| **Karaoke** | El texto se acumula palabra a palabra y la que suena va resaltada (dorado por defecto). Al llenar las líneas, la página se limpia. |
+| **Palabra a palabra** | Una sola palabra grande, centrada, visible exactamente su duración. |
+| **Bloque de 3-5** | Se ven 3 palabras juntas y se resalta la que se está diciendo. |
+
+Estilos de partida (**TikTok**, **Reels**, **Shorts**) con tamaño, color de
+resalte, contorno, líneas, palabras por línea, posición vertical, mayúsculas y
+efecto **pop** (la palabra resaltada se hace más grande y no invade a la
+siguiente). Un campo vacío usa lo que diga el estilo.
+
+**Ver muestra** pinta cuatro fotos del mismo momento —karaoke, palabra, bloque y
+karaoke con pop— sobre una imagen real del proyecto y con las palabras reales de
+la transcripción. Se guardan en `%LOCALAPPDATA%\FlowBot\previews\` y cada una
+tiene un botón **Usar** que aplica ese tipo a la tarjeta. Pulsar una muestra no
+toca el vídeo ni la transcripción.
+
+Con **Exportar también .srt** se escribe `video.srt` junto al vídeo (grupos de 8
+palabras), útil para subirlo a YouTube además del texto quemado, y se incluye en
+el ZIP.
+
+El texto se dibuja como una capa PNG transparente que entra en **la misma pasada
+de ffmpeg** que monta las imágenes: no hay un segundo render ni pérdida de
+calidad. Si eliges **Sin subtítulos**, el botón se comporta como antes.
+
+> Base del reparto y del dibujo: **KillerSubtitles**, de Glen Rhodes (MIT).
+> Ver *Créditos*.
+
 ## Proveedor de IA (compatible con OpenAI)
 
 Cualquier endpoint con el SDK de OpenAI sirve (Ollama Cloud, OpenAI, un proxy…). Se configura de una de estas formas:
@@ -272,6 +307,7 @@ python src/app.py --check                          # diagnóstico
 python src/runner.py <carpeta-proyecto> --step all # plan + prompts + SEO + ZIP
 python src/runner.py <carpeta-proyecto> --step video
 python src/runner.py <carpeta-proyecto> --step images
+python src/runner.py <carpeta-proyecto> --step preview  # fotos de muestra
 ```
 
 `all` **no** genera imágenes en Flow ni renderiza vídeo: esas dos etapas se piden aparte.
@@ -295,6 +331,7 @@ src/
 ├─ speech/           transcripción con faster-whisper
 ├─ llm/              base · template · openai_compatible
 ├─ media/            audio · probe · ffmpeg · stills (render del vídeo)
+│                    subs_layout · subs_render (subtítulos) · assets/fonts
 ├─ export/           ZIP con plan, prompts, SEO y CSV
 ├─ flow/             service (API flow-mcp) · images · manual
 ├─ ui/               theme · window · widgets · worker · pages/
@@ -322,6 +359,7 @@ Detalle de reglas y fronteras en `AGENTS.md`.
 | `El servicio de Flow (flow-mcp) no respondió` | Revisa `FLOW_MCP_DIR`, `npm run build` y el puerto 8787 |
 | `LOGIN_REQUIRED` | Inicia sesión en la ventana de flow-mcp (`npm run login`) |
 | Faltan imágenes al montar | Genera las que faltan o usa el modo manual |
+| `Falta Pillow` al abrir la muestra o el vídeo con subtítulos | `pip install -r requirements.txt` (o vuelve a lanzar `start.bat`) |
 | El vídeo no cuadra | No cambies los FPS después de crear el plan |
 
 ## Aviso
@@ -335,6 +373,14 @@ Automatizar Flow puede ir contra los términos de servicio de Google y exponer l
   API local. Se incluye en `flow-mcp/` con un parche local para el modo agente
   (`docs/flow-mcp-agent-mode.patch`); el mérito del proyecto original es de su
   autor. Procedencia y actualización: `docs/flow-mcp-upstream.md`.
+- **KillerSubtitles** — creado por [Glen Rhodes](https://github.com/glenwrhodes/KillerSubtitles)
+  y publicado con licencia MIT. El reparto de los subtítulos
+  (`src/media/subs_layout.py`) y el dibujo de cada fotograma
+  (`src/media/subs_render.py`) son un puerto adaptado de su `layout.py` y
+  `renderer.py`: aquí se alimentan de `transcript.json` y se queman en la misma
+  pasada que el vídeo. La fuente incluida es **Montserrat ExtraBold**, de Julieta
+  Ulanovsky y el Montserrat Project, bajo SIL Open Font License 1.1
+  (`src/media/assets/fonts/OFL.txt`).
 - **faster-whisper / CTranslate2** — transcripción local.
 - **WhisperX** — alineación opcional de palabras (wav2vec2).
 - **ffmpeg / ffprobe** — audio, render y montaje.

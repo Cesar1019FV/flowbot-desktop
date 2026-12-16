@@ -66,7 +66,7 @@ if not exist ".venv\Scripts\python.exe" (
     echo [4/5] Python environment found.
 )
 
-".venv\Scripts\python.exe" -c "import importlib.util as u; raise SystemExit(0 if all(u.find_spec(m) for m in ('faster_whisper','openai','numpy')) else 1)" >nul 2>nul
+".venv\Scripts\python.exe" -c "import importlib.util as u; raise SystemExit(0 if all(u.find_spec(m) for m in ('faster_whisper','openai','numpy','PIL')) else 1)" >nul 2>nul
 if errorlevel 1 (
     echo [4/5] Python packages not installed. Installing...
     ".venv\Scripts\python.exe" -m pip install -r requirements.txt

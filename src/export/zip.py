@@ -36,6 +36,8 @@ def create(project: Project, log: Log | None = None) -> Path:
         )
         bundle.writestr("seo.txt", _seo_text(project))
         bundle.writestr("manifest.csv", _manifest_csv(project))
+        if project.srt_path.exists():
+            bundle.write(project.srt_path, "video.srt")
 
     log(f"ZIP creado con {included}/{len(project.slots)} imágenes.")
     return target
