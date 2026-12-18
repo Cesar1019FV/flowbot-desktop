@@ -131,7 +131,7 @@ class BlocksTest(unittest.TestCase):
         self.assertIn("attached character image", header)
         self.assertIn("never inside the picture", header)
 
-    def test_flow_instruction_mentions_style_examples(self) -> None:
+    def test_flow_instruction_mentions_reference_images_and_palette(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(tmp, 2)
             style = Path(tmp) / "style-01.png"
@@ -140,8 +140,28 @@ class BlocksTest(unittest.TestCase):
             result = blocks.build_blocks(project)
 
         header, _lines = split_block(result[0])
-        self.assertIn("attached example scenes", header)
-        self.assertIn("never copy their subjects", header)
+        self.assertIn("attached reference images", header)
+        self.assertIn("scenery", header)
+        self.assertIn("without copying poses or framing", header)
+        self.assertIn("similar color palette", header)
+
+    def test_flow_instruction_without_character_omits_character_anchor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, 2)
+            project.use_character = False
+            host = Path(tmp) / "reference.png"
+            host.write_bytes(b"png")
+            ref = Path(tmp) / "ref.png"
+            ref.write_bytes(b"png")
+            project.reference_image = host
+            project.style_images = [ref]
+            result = blocks.build_blocks(project)
+
+        header, _lines = split_block(result[0])
+        self.assertNotIn("attached character image", header)
+        self.assertIn("Keep the same visual style in every image.", header)
+        self.assertIn("attached reference images", header)
+        self.assertIn("similar color palette", header)
 
     def test_flow_instruction_omits_the_reference_when_there_is_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

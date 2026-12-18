@@ -278,6 +278,25 @@ def upload_reference(
     )
 
 
+def upload_references(
+    project: str,
+    files: Sequence[tuple[str | Path, str]],
+) -> dict[str, Any]:
+    """Sube varias imágenes en una sola petición y devuelve el resultado por archivo.
+
+    `files` son pares (ruta, nombre). La respuesta trae `results` en el mismo
+    orden, cada uno con `name` o `error`.
+    """
+    ensure_server()
+    payload = {
+        "files": [
+            {"file": _reference_value(image), "label": name}
+            for image, name in files
+        ]
+    }
+    return _post("upload_assets", payload, timeout=600)
+
+
 def wait(job_ids: list[str], timeout_s: int = 60) -> dict[str, Any]:
     ensure_server()
     return _post(

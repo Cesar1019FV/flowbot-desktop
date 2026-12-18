@@ -158,6 +158,28 @@ class AgentEndpointTest(unittest.TestCase):
         )
         self.assertEqual(result["name"], "fm-upload.png")
 
+    def test_upload_references_sends_all_files_in_one_call(self) -> None:
+        first = Path("reference.png")
+        second = Path("style.png")
+        with mock.patch.object(service, "ensure_server"), mock.patch.object(
+            service, "_post", return_value={"results": [{"name": "a"}, {"name": "b"}]}
+        ) as post:
+            result = service.upload_references(
+                "FlowBotPrueba", [(first, "host"), (second, "ref-1")]
+            )
+        method, payload = post.call_args.args[0], post.call_args.args[1]
+        self.assertEqual(method, "upload_assets")
+        self.assertEqual(
+            payload,
+            {
+                "files": [
+                    {"file": str(first), "label": "host"},
+                    {"file": str(second), "label": "ref-1"},
+                ]
+            },
+        )
+        self.assertEqual(result["results"], [{"name": "a"}, {"name": "b"}])
+
 
 class GenerateTest(unittest.TestCase):
     def _run(self, **kwargs):

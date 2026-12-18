@@ -18,6 +18,11 @@ SCENE_HEADINGS = {
     "prompt": "Prompt",
 }
 SCENE_WIDTHS = {"index": 40, "kind": 80, "text": 360, "prompt": 520}
+EFFECT_LABELS = {"zoom_in": "Zoom in", "zoom_out": "Zoom out", "none": "Quieta"}
+
+
+def _effect_label(effect: str) -> str:
+    return EFFECT_LABELS.get(effect, "Quieta")
 
 
 class PromptsPage(ttk.Frame):
@@ -225,7 +230,7 @@ class PromptsPage(ttk.Frame):
             editor,
             text=(
                 f"{slot_id} · {slot.kind or 'escena'} · {slot.text}\n"
-                f"Motivo: {slot.why or '—'}"
+                f"Efecto: {_effect_label(slot.effect)}"
             ),
             style="Muted.TLabel",
             wraplength=860,

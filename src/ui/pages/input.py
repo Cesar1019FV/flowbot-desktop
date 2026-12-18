@@ -34,6 +34,7 @@ class InputPage(ttk.Frame):
         self._buttons: list[ttk.Button] = []
         self._syncing = False
         self._folder_touched = False
+        self._channel_after: str | None = None
         self._build()
 
     # ------------------------------------------------------------- layout
@@ -130,6 +131,34 @@ class InputPage(ttk.Frame):
             justify="left",
         ).pack(anchor="w", pady=(0, 10))
 
+        ttk.Label(source, text="Prompt del canal (opcional)").pack(
+            anchor="w", pady=(0, 2)
+        )
+        self.channel_text = tk.Text(
+            source,
+            height=4,
+            wrap="word",
+            relief="solid",
+            borderwidth=1,
+            padx=8,
+            pady=6,
+            background="#ffffff",
+        )
+        self.channel_text.pack(fill="x")
+        self.channel_text.bind("<<Modified>>", self._on_channel_modified)
+        ttk.Label(
+            source,
+            text=(
+                "Se aplica al guion, el patrón base, los prompts, los bloques y el SEO. "
+                "No cambia las reglas de duración, cobertura ni el idioma inglés de las "
+                "imágenes. Cambiarlo borra prompts y SEO para regenerarlos con el nuevo "
+                "criterio."
+            ),
+            style="Muted.TLabel",
+            wraplength=430,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 10))
+
         ttk.Label(
             source,
             text=(
@@ -208,7 +237,68 @@ class InputPage(ttk.Frame):
         return var
 
     # ------------------------------------------------------------ acciones
+    def _channel_value(self) -> str:
+        return " ".join(self.channel_text.get("1.0", "end").split()).strip()
+
+    def _set_channel(self, value: str) -> None:
+        self._syncing = True
+        try:
+            self.channel_text.delete("1.0", "end")
+            self.channel_text.insert("1.0", value)
+            self.channel_text.edit_modified(False)
+        finally:
+            self._syncing = False
+
+    def _on_channel_modified(self, _event=None) -> None:
+        if not self.channel_text.edit_modified():
+            return
+        self.channel_text.edit_modified(False)
+        if self._syncing:
+            return
+        if self._channel_after is not None:
+            self.after_cancel(self._channel_after)
+        self._channel_after = self.after(600, self._commit_channel)
+
+    def _commit_channel(self) -> None:
+        if self._channel_after is not None:
+            try:
+                self.after_cancel(self._channel_after)
+            except Exception:  # noqa: BLE001 - el widget pudo cerrarse
+                pass
+            self._channel_after = None
+        project = self.window.project
+        if project is None or self._syncing:
+            return
+        text = self._channel_value()
+        if text == project.channel_prompt:
+            return
+        had_outputs = bool(
+            project.base_pattern
+            or project.base_prompt
+            or project.prompts
+            or project.seo.title
+            or project.seo.description
+            or project.seo.keywords
+        )
+        try:
+            changed = store.set_channel_prompt(project, text, invalidate=True)
+        except AppError as exc:
+            messagebox.showerror("No se pudo guardar el prompt del canal", exc.user_message)
+            return
+        except Exception as exc:  # noqa: BLE001 - guardar puede fallar por permisos
+            messagebox.showerror("No se pudo guardar el prompt del canal", str(exc))
+            return
+        if changed:
+            if had_outputs:
+                self.window.log.append(
+                    "Prompt del canal actualizado: se borraron el patrón base, los "
+                    "prompts y el SEO. Pulsa «Rehacer guion con IA» en 3 · Guion para "
+                    "aplicarlo también al guion."
+                )
+            self.window.reload()
+
     def _plan(self) -> None:
+        self._commit_channel()
         audio = Path(self.audio.get())
         output = Path(self.out.get()).expanduser()
 
@@ -219,11 +309,22 @@ class InputPage(ttk.Frame):
             messagebox.showerror("Falta la carpeta", "Elige una carpeta para el proyecto.")
             return
 
+        styles = self.window.reference_page.style_paths()
+        minimum, maximum = config.reference_limits()
+        if len(styles) < minimum or len(styles) > maximum:
+            messagebox.showwarning(
+                "Imágenes de referencia",
+                f"Necesitas entre {minimum} y {maximum} imágenes de referencia en la "
+                f"pestaña 2 · Referencia; llevas {len(styles)}.",
+            )
+            return
+
         reference = self.window.reference_page.selected()
         if reference and not Path(reference).expanduser().is_file():
             messagebox.showerror(
                 "Referencia no encontrada",
-                "La imagen de referencia ya no existe. Elige otra o quítala en la pestaña Referencia.",
+                "La imagen del personaje ya no existe. Elige otra, quítala o "
+                "desactiva «Usar personaje fijo» en la pestaña Referencia.",
             )
             return
 
@@ -240,7 +341,9 @@ class InputPage(ttk.Frame):
         project = Project(
             work_dir=output,
             input_path=audio,
+            use_character=self.window.reference_page.use_character(),
             video_title=self.video_title.get().strip(),
+            channel_prompt=self._channel_value(),
             language=self._language_code(),
             fps=float(self.fps.get()),
             aspect=self.aspect.get(),
@@ -255,9 +358,7 @@ class InputPage(ttk.Frame):
             store.save(project)
             if reference:
                 store.save_reference(project, Path(reference))
-            styles = self.window.reference_page.style_paths()
-            if styles:
-                store.save_style_images(project, [Path(path) for path in styles])
+            store.save_style_images(project, [Path(path) for path in styles])
         except AppError as exc:
             messagebox.showerror("No se pudo guardar", exc.user_message)
             return
@@ -325,6 +426,7 @@ class InputPage(ttk.Frame):
             "audio": self.audio.get(),
             "work_dir": self.out.get(),
             "title": self.video_title.get(),
+            "channel_prompt": self._channel_value(),
             "language": self._language_code(),
             "whisper": self._whisper_id(),
             "fps": self.fps.get(),
@@ -341,6 +443,7 @@ class InputPage(ttk.Frame):
             self.out.set(cached)
             self._folder_touched = False
             self.video_title.set(str(data.get("title", "")))
+            self._set_channel(str(data.get("channel_prompt", "")))
             self._set_language(str(data.get("language", "")))
             self._set_whisper(str(data.get("whisper", "")))
             self.fps.set(str(data.get("fps", config.DEFAULT_FPS)))
@@ -354,6 +457,7 @@ class InputPage(ttk.Frame):
             self.audio.set(str(project.input_path))
             self.out.set(str(project.work_dir))
             self.video_title.set(project.video_title)
+            self._set_channel(project.channel_prompt)
             self._set_language(project.language)
             self._set_whisper(project.whisper_model)
             self.fps.set(f"{project.fps:g}")
@@ -381,17 +485,22 @@ class InputPage(ttk.Frame):
 
     # ------------------------------------------------------------- estado
     def set_busy(self, busy: bool) -> None:
+        if busy:
+            self._commit_channel()
         state = "disabled" if busy else "normal"
         for button in self._buttons:
             button.configure(state=state)
         self.audio.set_enabled(not busy)
         self.out.set_enabled(not busy)
+        self.channel_text.configure(state=state)
 
     def refresh(self) -> None:
         project = self.window.project
         if not project:
             self.status.configure(text="Sin proyecto cargado.")
             return
+        if not self._syncing and self._channel_value() != project.channel_prompt:
+            self._set_channel(project.channel_prompt)
         self.status.configure(
             text=(
                 f"{project.work_dir} · {len(project.slots)} imágenes · "

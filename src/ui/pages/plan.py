@@ -6,7 +6,7 @@ from tkinter import messagebox, ttk
 
 import runner
 
-COLUMNS = ("index", "start", "end", "duration", "kind", "zone", "why", "text")
+COLUMNS = ("index", "start", "end", "duration", "kind", "zone", "effect", "text")
 HEADINGS = {
     "index": "#",
     "start": "Inicio",
@@ -14,7 +14,7 @@ HEADINGS = {
     "duration": "Duración",
     "kind": "Tipo",
     "zone": "Tramo",
-    "why": "Por qué",
+    "effect": "Efecto",
     "text": "Texto del audio",
 }
 WIDTHS = {
@@ -24,9 +24,10 @@ WIDTHS = {
     "duration": 62,
     "kind": 80,
     "zone": 70,
-    "why": 180,
+    "effect": 90,
     "text": 380,
 }
+EFFECT_LABELS = {"zoom_in": "Zoom in", "zoom_out": "Zoom out", "none": "—"}
 
 
 class PlanPage(ttk.Frame):
@@ -42,7 +43,8 @@ class PlanPage(ttk.Frame):
             self,
             text=(
                 "La IA decide qué palabras van juntas en cada imagen y el código mide "
-                "su duración exacta en el audio. Revisa que cada fila cuente una idea. "
+                "su duración exacta en el audio. También elige el efecto de cámara "
+                "(Zoom in, Zoom out o quieto). Revisa que cada fila cuente una idea. "
                 "Los prompts se generan en la pestaña 4 · Prompts."
             ),
             style="Subtitle.TLabel",
@@ -143,7 +145,7 @@ class PlanPage(ttk.Frame):
                     f"{slot.duration:.2f}",
                     slot.kind or "—",
                     slot.zone + (" · cola" if slot.tail else ""),
-                    slot.why or "—",
+                    EFFECT_LABELS.get(slot.effect, "—"),
                     " ".join(slot.text.split())[:200],
                 ),
                 tags=tags,

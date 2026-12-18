@@ -572,6 +572,31 @@ async function waitForUpload(page: Page, name: string, timeoutMs: number): Promi
   await pause(page, 1000);
 }
 
+// Waits for a whole batch of uploads at once. Returns the names that finished before the timeout; the caller
+// retries only the missing ones one by one.
+async function waitForUploads(page: Page, job: Job, names: string[], timeoutMs: number): Promise<Set<string>> {
+  const found = new Set<string>();
+  const pending = new Set(names);
+  const deadline = Date.now() + timeoutMs;
+  while (pending.size && Date.now() < deadline) {
+    for (const name of [...pending]) {
+      const tile = page
+        .locator(`flow-grid-tile-container[aria-label="${name.replace(/"/g, '\\"')}"]:has([data-media-id])`)
+        .first();
+      if ((await tile.count().catch(() => 0)) > 0) {
+        found.add(name);
+        pending.delete(name);
+      }
+    }
+    if (pending.size) {
+      await acceptUploadRights(page, job);
+      await pause(page, 500);
+    }
+  }
+  if (found.size) await pause(page, 1000);
+  return found;
+}
+
 // Copies a file the caller named into our staging folder. On a Mac, Desktop, Documents and Downloads are protected
 // per app, and the process Claude Desktop starts may not read them (2026-12-06: a reference under ~/Desktop failed an
 // agent batch with "EPERM ... copyfile"). copyfile also copies extended attributes, so a plain read is tried before
@@ -638,6 +663,23 @@ async function acceptUploadRights(page: Page, job: Job): Promise<void> {
   }
 }
 
+function uploadJob(): Job {
+  return {
+    id: `upload-${Date.now().toString(36)}`,
+    status: "running",
+    params: {
+      prompt: "upload",
+      type: "image",
+      max_credits: 0,
+      output_dir: "",
+      file_stem: "upload",
+    },
+    files: [],
+    attempts: 0,
+    createdAt: new Date().toISOString(),
+  };
+}
+
 // Uploads under a unique filename so the asset can be picked unambiguously afterwards.
 // "asset:<name>" refers to something already in the Flow project (image, video, character) and skips the upload.
 async function uploadAsset(page: Page, job: Job, file: string, label: string): Promise<string> {
@@ -662,21 +704,101 @@ export async function uploadFile(file: string, label = "reference"): Promise<str
   // Agent mode hides the media menu, so any upload has to happen with it off. It is
   // left off on purpose: configureAgentSettings and runAgentBatch turn it back on.
   await setAgentMode(page, false).catch(() => {});
-  const job: Job = {
-    id: `upload-${Date.now().toString(36)}`,
-    status: "running",
-    params: {
-      prompt: "upload",
-      type: "image",
-      max_credits: 0,
-      output_dir: "",
-      file_stem: "upload",
-    },
-    files: [],
-    attempts: 0,
-    createdAt: new Date().toISOString(),
-  };
-  return uploadAsset(page, job, file, label);
+  return uploadAsset(page, uploadJob(), file, label);
+}
+
+export interface UploadEntry {
+  file: string;
+  label: string;
+}
+
+export interface UploadOutcome {
+  name?: string;
+  error?: string;
+}
+
+// One file chooser for the whole batch: Flow receives every staged file at once and processes them in parallel.
+// If the upload input is single-file, or some files fail to appear, only the missing ones fall back to uploadAsset.
+export async function uploadFiles(entries: UploadEntry[]): Promise<UploadOutcome[]> {
+  const results: UploadOutcome[] = entries.map(() => ({}));
+  const used = new Set<string>();
+  const labels = entries.map((entry, index) => {
+    const base =
+      (entry.label || `reference-${index + 1}`)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 24) || `ref${index + 1}`;
+    let label = base;
+    let n = 2;
+    while (used.has(label)) label = `${base}-${n++}`.slice(0, 32);
+    used.add(label);
+    return label;
+  });
+
+  const job = uploadJob();
+  const pending: { index: number; file: string; label: string; name: string; staged: string }[] = [];
+  let batchDir = "";
+  for (const [index, entry] of entries.entries()) {
+    if (entry.file.startsWith(ASSET_PREFIX)) {
+      results[index] = { name: entry.file.slice(ASSET_PREFIX.length).trim() };
+      continue;
+    }
+    if (!existsSync(entry.file)) {
+      results[index] = { error: `File not found: ${entry.file}` };
+      continue;
+    }
+    const label = labels[index];
+    const name = `fm-${job.id}-${label}${extname(entry.file).toLowerCase()}`;
+    try {
+      if (!batchDir) batchDir = mkdtempSync(join(tmpdir(), "flow-mcp-"));
+      const staged = join(batchDir, name);
+      stageCopy(entry.file, staged);
+      pending.push({ index, file: entry.file, label, name, staged });
+    } catch (err) {
+      results[index] = { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  if (!pending.length) return results;
+
+  const page = await getFlowPage();
+  await setAgentMode(page, false).catch(() => {});
+  let remaining = [...pending];
+  try {
+    await scrollToTop(page);
+    await page.getByRole("button", { name: "Add media menu" }).click();
+    const chooser = page.waitForEvent("filechooser", { timeout: 10_000 });
+    await page.getByRole("menuitem", { name: "Upload", exact: true }).click();
+    const fileChooser = await chooser;
+    let multiple = pending.length > 1;
+    try {
+      multiple = fileChooser.isMultiple();
+    } catch {
+      // Older Playwright without isMultiple: try the batch and fall back on error.
+    }
+    const batch = multiple ? remaining : remaining.slice(0, 1);
+    await fileChooser.setFiles(batch.map((item) => item.staged));
+    await acceptUploadRights(page, job);
+    const found = await waitForUploads(page, job, batch.map((item) => item.name), 90_000);
+    for (const item of batch) {
+      if (found.has(item.name)) results[item.index] = { name: item.name };
+    }
+    remaining = remaining.filter((item) => !results[item.index].name);
+  } catch {
+    // The chooser rejected the batch (for example, a single-file input): upload everything individually.
+    remaining = pending.filter((item) => !results[item.index].name);
+    await page.keyboard.press("Escape").catch(() => {});
+    await pause(page, 300);
+  }
+  const retryJob = uploadJob();
+  for (const item of remaining) {
+    try {
+      results[item.index] = { name: await uploadAsset(page, retryJob, item.file, item.label) };
+    } catch (err) {
+      results[item.index] = { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return results;
 }
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -2577,10 +2699,18 @@ async function agentRound(
       return `Scene ${numberOf(i)}${tag}: ${scenes[i].replace(/\s*\n+\s*/g, " ").trim()}`;
     })
     .join(" ");
+  const hasHost = refs.some((r) => r.name.toLowerCase() === "host");
   const legend = refs.length
     ? ` The ${refs.length} attached image(s) are references: ${refs.map((r, k) => `${assets[k] ?? `image ${k + 1}`} is ${r.name}`).join("; ")}. ` +
-      `Whenever a scene shows one of them, keep it exactly as it looks in its reference (face, hair, clothing, shape, colours), ` +
-      `but stage each scene as its own description says; the references are for likeness only, never copy their pose or background.`
+      `Keep a similar color palette across every image: same dominant and accent colors as the references, ` +
+      `consistent lighting and color temperature, no random palette shifts between scenes. ` +
+      (hasHost
+        ? `The reference named "host" is the recurring character: whenever it appears, keep its face, hair, clothing, shape and colours exactly as in that reference. `
+        : `There is no fixed host character: introduce characters only when the story or a scene calls for them. `) +
+      `References named "ref-N" (or "style-N") are style and scenery references: use them for technique, linework, ` +
+      `shading, rendering, palette, lighting, places, set design, props and recurring visual elements; keep those ` +
+      `elements consistent when a scene uses them, but stage each scene as its own description says and never copy ` +
+      `their poses or framing into every scene unless the scene asks for it.`
     : "";
   const lead = retry
     ? `${indexes.length} image(s) from the last batch failed to generate. Generate them again now, one image per scene`

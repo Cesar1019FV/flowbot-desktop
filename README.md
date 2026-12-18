@@ -8,7 +8,7 @@ Convierte un **archivo de audio** en un vídeo de imágenes sincronizadas:
 4. genera las imágenes en **Google Flow** (automático) o te las pide por lotes (manual),
 5. exporta **ZIP**, monta el **vídeo con el audio** (con subtítulos animados si los eliges) y redacta **descripción + keywords SEO**.
 
-El vídeo **solo se renderiza cuando pulsas el botón**: una sola pasada con los frames exactos del guion y el audio.
+El vídeo **solo se renderiza cuando pulsas el botón**: una sola pasada con los frames exactos del guion, el audio y el zoom suave que el guion elige para cada imagen.
 
 ## Requisitos
 
@@ -101,17 +101,17 @@ con más precisión. La app funciona sin él.
 | Pestaña | Qué hace |
 |---|---|
 | **1 · Audio** | Eliges el **archivo de audio** (lo que se escucha y se transcribe), la **carpeta del proyecto** (donde se guardan guion, imágenes y vídeo) y el **título del vídeo** (opcional, contexto para prompts y SEO). Al elegir un audio, la carpeta se propone en su ubicación; puedes cambiarla y se respeta. Ajustas idioma, modelo Whisper, FPS y formato. |
-| **2 · Referencia** | Opcional: eliges una **imagen del personaje** (identidad, no se regenera) y **3-5 escenas de ejemplo** del estilo. La IA las analiza juntas para escribir el **patrón base** (rasgos, técnica, paleta, luz) y los **prompts en inglés**. Cada proyecto tiene su `reference.<ext>` y sus `styles/style-NN.<ext>`; **Quitar** los borra del proyecto. Incluye **Probar visión** para comprobar que el modelo las ve. |
-| **3 · Guion** | Tabla de imágenes con tipo, motivo, inicio, fin y duración exacta en frames. Revisa que cada fila cuente una idea; puedes rehacer el guion con IA sin volver a transcribir. |
-| **4 · Prompts** | Genera un **patrón base** desde la referencia y un **prompt en inglés por escena**. Dos pestañas: **Por escena** (texto, tipo, motivo y prompt; edita uno a mano o regenéralo con IA) y **Bloques** (20 escenas con la instrucción de Flow, con *Copiar* y *Exportar*). El **título del vídeo** de la pestaña 1 se usa como contexto temático; nunca se escribe dentro de la imagen. Los prompts sin cambios se reutilizan: regenerar solo reescribe lo que cambió. |
+| **2 · Referencia** | Activa o desactiva **«Usar personaje fijo»** y sube entre **5 y 10 imágenes de referencia** (rango configurable con `FLOWBOT_MIN_REFERENCE_IMAGES` y `FLOWBOT_MAX_REFERENCE_IMAGES`). Con personaje, una imagen ya hecha aporta la identidad (no se regenera) y las referencias anclan estilo y escenografía. Sin personaje, las referencias anclan estilo, paleta, iluminación y escenografía (lugares, objetos y elementos recurrentes) sin obligar a un protagonista. La IA las analiza juntas para escribir el **patrón base** (rasgos, técnica, paleta, luz y regla de paleta similar) y los **prompts en inglés**. Cada proyecto tiene su `reference.<ext>` (personaje opcional) y sus `styles/style-NN.<ext>` (entre 5 y 10 referencias; no se puede bajar del mínimo); **Quitar seleccionadas** borra las que sobren y desactivar el personaje conserva su imagen pero no la usa. Incluye **Probar visión** para comprobar que el modelo las ve. |
+| **3 · Guion** | Tabla de imágenes con tipo, efecto, inicio, fin y duración exacta en frames. La IA elige por escena **zoom in**, **zoom out** o quieto, y la fuerza del movimiento se adapta a los segundos de esa imagen. Revisa que cada fila cuente una idea; puedes rehacer el guion con IA sin volver a transcribir. |
+| **4 · Prompts** | Genera un **patrón base** desde la referencia y un **prompt en inglés por escena**. Dos pestañas: **Por escena** (texto, tipo, efecto y prompt; edita uno a mano o regenéralo con IA) y **Bloques** (20 escenas con la instrucción de Flow, con *Copiar* y *Exportar*). El **título del vídeo** de la pestaña 1 se usa como contexto temático; nunca se escribe dentro de la imagen. Los prompts sin cambios se reutilizan: regenerar solo reescribe lo que cambió. |
 | **5 · Imágenes** | Proveedor OpenAI, lote fijo de 20 y **Generar en Flow**. |
 | **6 · Salida** | **Crear ZIP**, **Obtener vídeo con audio** (solo al pulsarlo, con los **subtítulos** que elijas) y **Generar SEO**. El SEO usa el título del vídeo como enfoque. |
 
 Detalles que conviene saber:
 
 - **Audio**: es la entrada del producto; no hace falta vídeo. Se normaliza a WAV mono 16 kHz.
-- **Carpeta del proyecto**: una carpeta por vídeo. Ahí viven `project.json`, `input.<ext>`, `audio.wav`, `transcript.json`, `reference.<ext>` (personaje), `styles\style-NN.<ext>` (ejemplos), `prompts_bloque_01.txt`… (si exportas), `images/`, `video.mp4`, `video.srt` (si lo pides), `images.zip` y `seo.txt`.
-- **Referencias**: el **personaje** y las **3-5 escenas de ejemplo** se envían al modelo de visión como base64 (png/jpg/jpeg/webp) en una sola llamada. La app genera un **patrón base** con los rasgos del personaje, la técnica, la paleta, la luz y el render de los ejemplos; ese patrón se repite al inicio de cada prompt. Con `FLOW_MCP_STYLE_REFS=1` el personaje (`host`) y los ejemplos (`style-1…N`) se adjuntan al agente de Flow una vez y se reutilizan con `asset:`; los ejemplos son solo ancla de estilo, nunca de sujeto ni composición.
+- **Carpeta del proyecto**: una carpeta por vídeo. Ahí viven `project.json`, `input.<ext>`, `audio.wav`, `transcript.json`, `reference.<ext>` (personaje opcional), `styles\style-NN.<ext>` (entre 5 y 10 imágenes de referencia), `prompts_bloque_01.txt`… (si exportas), `images/`, `video.mp4`, `video.srt` (si lo pides), `images.zip` y `seo.txt`.
+- **Referencias**: el personaje (solo si `use_character` está activo) y entre **5 y 10 imágenes de referencia** (rango configurable en `.env`) se envían al modelo de visión como base64 (png/jpg/jpeg/webp) en una sola llamada. La app genera un **patrón base** con los rasgos del personaje (si existe), el estilo, la técnica, la paleta, la luz, la escenografía y el render de las referencias, siempre pidiendo una **paleta de colores similar** en todas las imágenes; ese patrón se repite al inicio de cada prompt. Con `FLOW_MCP_STYLE_REFS=1` el personaje (`host`, si está activo) y las referencias (`ref-1…N`) se suben en una sola petición en lote, se adjuntan al agente de Flow una vez y se reutilizan con `asset:`; las referencias anclan estilo, paleta y escenografía sin copiar poses ni composición, y sin personaje fijo el agente decide qué referencias encajan en cada escena.
 - **Bloques de prompts**: cada bloque cubre **20 escenas**, empieza con la instrucción para Flow y contiene una línea `s001: prompt` por imagen. El patrón base va dentro de cada línea. Con 100 imágenes salen 5 bloques; con 103, 6 (20 × 5 + 3); con 300, 15. El último bloque absorbe el resto.
 - **Prompts por escena**: la IA recibe el tipo de escena (`hook`, `list`, `number`, `question`, `contrast`…) y el motivo del corte, y elige el encuadre en consecuencia. Un prompt sin cambios se reutiliza: editar una escena solo reescribe esa escena y sus vecinas, sin volver a llamar a la IA para las demás.
 - **Formato**: los prompts terminan en `16:9 horizontal` o `9:16 vertical` según el formato del proyecto.
@@ -159,7 +159,7 @@ En `%LOCALAPPDATA%\FlowBot\ui.json` solo se guarda la configuración de la inter
 - Para abrir otro proyecto: pestaña **1 · Audio** → **Carpeta** → **Elegir…**. Si tiene `project.json`, se carga solo.
 - Para crear uno nuevo: elige un audio y una carpeta vacía, y pulsa *Transcribir y planificar*. Al elegir el audio, la carpeta se propone en su ubicación; si luego la cambias, se queda la tuya.
 - Si eliges una carpeta vacía, la app descarga el proyecto actual (sin borrar nada) y avisa.
-- Las **referencias** son del proyecto: al cambiar de carpeta no se arrastran las del anterior. **Quitar** borra el archivo de `reference.*` o de `styles/`.
+- Las **referencias** y el modo con/sin personaje son del proyecto: al cambiar de carpeta no se arrastran las del anterior. **Quitar** borra el archivo de `reference.*` o de `styles/`; desactivar «Usar personaje fijo» conserva `reference.*` pero deja de usarlo y enviarlo a Flow.
 - La **API key** no se guarda en `ui.json`; sigue en `settings.json`/`.env`.
 - No hay lista de proyectos: la carpeta manda.
 
@@ -196,14 +196,18 @@ espera a Whisper); si la IA falla, se usa el reparto local por pausas y ritmo.
 79,67 s, las imágenes suman 79,67 s exactos y la última se marca como “cola”.
 
 Detalle técnico: la IA devuelve rangos de palabras (`from`/`to`), nunca segundos
-ni frames. Eso es lo que mantiene la sincronía perfecta con el audio.
+ni frames. También elige el efecto de cámara (`none`, `zoom_in`, `zoom_out`),
+pero la fuerza del zoom se calcula con los segundos reales de cada imagen y se
+desactiva en escenas demasiado cortas. Eso es lo que mantiene la sincronía
+perfecta con el audio.
 
 ## Subtítulos quemados (opcional)
 
 En **6 · Salida** hay una tarjeta para quemar subtítulos animados estilo TikTok
 dentro del vídeo. Los tiempos no se inventan: salen de `transcript.json`, las
 mismas palabras con su reloj que ya usa el guion. Por eso **no vuelve a
-transcribir, no llama a la IA y no gasta créditos**.
+transcribir, no llama a la IA y no gasta créditos**. Los subtítulos y el zoom
+por escena se queman en la misma pasada, así que puedes combinarlos.
 
 | Tipo | Cómo se ve |
 |---|---|

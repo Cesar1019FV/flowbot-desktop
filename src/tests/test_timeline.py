@@ -145,15 +145,19 @@ class FromBeatsTest(unittest.TestCase):
         for previous, following in zip(slots, slots[1:]):
             self.assertAlmostEqual(previous.end, following.start, places=6)
 
-    def test_keeps_kind_and_reason(self) -> None:
+    def test_keeps_kind_and_effect(self) -> None:
         data = words_transcript(8.0)
-        beats = [Beat(0, 4, "hook", "gancho inicial"), Beat(5, len(data.words) - 1, "list", "tres elementos")]
+        beats = [
+            Beat(0, 4, "hook", "zoom_in"),
+            Beat(5, len(data.words) - 1, "list", "none"),
+        ]
 
         slots = from_beats(data, beats, self.zones, self.fps)
 
         self.assertEqual(slots[0].kind, "hook")
-        self.assertEqual(slots[0].why, "gancho inicial")
+        self.assertEqual(slots[0].effect, "zoom_in")
         self.assertEqual(slots[1].kind, "list")
+        self.assertEqual(slots[1].effect, "none")
 
     def test_merges_a_shot_below_the_hard_minimum(self) -> None:
         data = words_transcript(8.0)

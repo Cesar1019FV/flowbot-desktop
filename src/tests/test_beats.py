@@ -40,7 +40,7 @@ class GroupingLLM:
                     "from": chunk[0]["i"],
                     "to": chunk[-1]["i"],
                     "kind": "scene",
-                    "why": "prueba",
+                    "effect": "none",
                 }
             )
         return {"beats": result}
@@ -74,6 +74,14 @@ class PromptTest(unittest.TestCase):
     def test_kinds_cover_the_prompt_list(self) -> None:
         for kind in ("hook", "list", "number", "question", "answer", "close"):
             self.assertIn(kind, beats.KINDS)
+
+    def test_prompt_asks_for_dispersed_camera_effects(self) -> None:
+        prompt = beats.BEATS_SYSTEM
+
+        self.assertIn("zoom_in", prompt)
+        self.assertIn("zoom_out", prompt)
+        self.assertIn('"effect"', prompt)
+        self.assertNotIn('"why"', prompt)
 
 
 class ProposeTest(unittest.TestCase):
@@ -135,6 +143,25 @@ class ProposeTest(unittest.TestCase):
         with self.assertRaises(LLMError):
             beats.propose(project(), empty, GroupingLLM())
 
+    def test_short_shots_and_long_runs_lose_the_zoom(self) -> None:
+        data = transcript(count=20, duration=8.0)
+        cuts = [
+            Beat(0, 4, "detail", "zoom_in"),
+            Beat(5, 9, "detail", "zoom_in"),
+            Beat(10, 14, "detail", "zoom_in"),
+            Beat(15, 19, "close", "zoom_in"),
+        ]
+
+        result = beats._disperse(cuts, data.words)
+
+        self.assertEqual(
+            [beat.effect for beat in result],
+            ["zoom_in", "zoom_in", "none", "zoom_in"],
+        )
+
+        short = beats._disperse([Beat(0, 1, "detail", "zoom_out")], data.words)
+        self.assertEqual(short[0].effect, "none")
+
 
 class ParseTest(unittest.TestCase):
     def test_accepts_numbers_and_word_ids(self) -> None:
@@ -164,6 +191,22 @@ class ParseTest(unittest.TestCase):
             {"beats": [{"from": 1, "to": 2, "kind": "inventado"}]}, beats.Window(0, 9)
         )
         self.assertEqual(result[0].kind, "scene")
+
+    def test_effect_accepts_aliases_and_defaults_to_none(self) -> None:
+        result = beats.parse(
+            {
+                "beats": [
+                    {"from": 1, "to": 2, "effect": "Zoom In"},
+                    {"from": 3, "to": 4, "effect": "alejar"},
+                    {"from": 5, "to": 6, "effect": "inventado"},
+                ]
+            },
+            beats.Window(0, 9),
+        )
+
+        self.assertEqual(
+            [beat.effect for beat in result], ["zoom_in", "zoom_out", "none"]
+        )
 
     def test_garbage_is_ignored(self) -> None:
         self.assertEqual(beats.parse({"beats": ["x", {}, {"from": None}]}, beats.Window(0, 9)), [])

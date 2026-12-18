@@ -38,11 +38,11 @@ from media import audio, stills
 from media import subs_layout, subs_render
 from plan import beats as beats_plan
 from plan import blocks as block_plan
+from plan import channel as channel_plan
 from plan import prompts as prompt_plan
 from plan import rhythm as rhythm_plan
 from plan import store, timeline
 from plan.models import (
-    MAX_STYLE_IMAGES,
     Project,
     Seo,
     Slot,
@@ -86,6 +86,7 @@ def plan(work_dir: str, emit: Emit, stop: Stop) -> None:
     preview = " ".join(transcript.text.split())[:180]
     if preview:
         log(f"Muestra del audio: «{preview}»")
+    _log_channel(project, log)
 
     progress(82, "Guion")
     llm = None
@@ -141,6 +142,7 @@ def generate_prompts(work_dir: str, emit: Emit, stop: Stop) -> None:
     endpoint = getattr(llm, "base_url", "") or "sin URL"
     model = getattr(llm, "model", "") or project.llm_model or "por defecto"
     log(f"Proveedor: {project.provider} · {endpoint} · modelo: {model}")
+    _log_channel(project, log)
     log("Generando patrón base y prompts en inglés…")
 
     base_pattern, items = prompt_plan.generate(
@@ -326,31 +328,67 @@ def _flow_references(
     project: Project,
     log: Log,
 ) -> list[tuple[str, str]] | None:
-    """Sube personaje y escenas de ejemplo una vez y las reutiliza con asset:."""
+    """Sube personaje (si está activo) y referencias una vez; reutiliza asset:."""
     if not config.flow_mcp_agent_only():
         return None
 
     items: list[tuple[Path, str]] = []
     host = project.reference_image
-    if host and Path(host).is_file():
+    if project.use_character and host and Path(host).is_file():
         items.append((Path(host), "host"))
     if config.flow_mcp_style_refs():
-        styles = [
+        references = [
             Path(path)
             for path in project.style_images
             if Path(path).is_file()
         ]
+        _minimum, maximum = config.reference_limits()
         items.extend(
-            (path, f"style-{index}")
-            for index, path in enumerate(styles[:MAX_STYLE_IMAGES], start=1)
+            (path, f"ref-{index}")
+            for index, path in enumerate(references[:maximum], start=1)
         )
     if not items:
         return None
 
-    references = [
-        (_flow_asset(flow_project, path, name, log), name) for path, name in items
-    ]
+    references = _flow_assets(flow_project, items, log)
     log("Referencias del agente: " + ", ".join(name for _value, name in references))
+    return references
+
+
+def _flow_assets(
+    flow_project: str,
+    items: list[tuple[Path, str]],
+    log: Log,
+) -> list[tuple[str, str]]:
+    """Sube todas las referencias en una sola petición y conserva el orden."""
+    try:
+        result = service.upload_references(flow_project, items)
+    except FlowServiceError as exc:
+        log(
+            f"Aviso: no pude subir las referencias en lote ({exc.user_message}); "
+            "reintento una a una."
+        )
+        return [
+            (_flow_asset(flow_project, path, name, log), name)
+            for path, name in items
+        ]
+
+    outcomes = result.get("results") or []
+    references: list[tuple[str, str]] = []
+    for index, (path, name) in enumerate(items):
+        outcome = (
+            outcomes[index]
+            if index < len(outcomes) and isinstance(outcomes[index], dict)
+            else {}
+        )
+        asset = str(outcome.get("name") or "").strip()
+        if asset:
+            log(f"Referencia subida una vez: {name} → {asset}")
+            references.append((f"asset:{asset}", name))
+            continue
+        error = str(outcome.get("error") or "").strip() or "sin nombre de asset"
+        log(f"Aviso: no pude subir {name} ({error}); se adjunta desde el archivo.")
+        references.append((str(path), name))
     return references
 
 
@@ -406,6 +444,7 @@ def generate_seo(work_dir: str, emit: Emit, stop: Stop) -> None:
     llm = create_llm(project.provider, project.llm_model)
     log = _log(emit)
 
+    _log_channel(project, log)
     log("Analizando la transcripción para el título, la descripción y las keywords…")
     seo = prompt_plan.generate_seo(project, transcript, llm, log)
     project.seo = seo
@@ -434,7 +473,12 @@ def render_video(work_dir: str, emit: Emit, stop: Stop) -> None:
 
     log, progress = _log(emit), _progress(emit)
     items = [
-        stills.Still(project.image_path(slot), slot.frames, f"{slot.id} · {slot.duration:.1f} s")
+        stills.Still(
+            project.image_path(slot),
+            slot.frames,
+            f"{slot.id} · {slot.duration:.1f} s",
+            slot.effect,
+        )
         for slot in project.slots
     ]
     total_frames = sum(still.frames for still in items)
@@ -701,6 +745,12 @@ def _ai_slots(
         return None
 
 
+def _log_channel(project: Project, log: Log) -> None:
+    brief = channel_plan.brief(project)
+    if brief:
+        log(f"Brief de canal activo: {len(brief)} caracteres.")
+
+
 def _log_plan(project: Project, log: Log) -> None:
     source = "IA" if project.plan_source == "ai" else "reparto local"
     counts = Counter(slot.zone for slot in project.slots)
@@ -711,6 +761,16 @@ def _log_plan(project: Project, log: Log) -> None:
     if kinds:
         log("Tipos: " + " · ".join(f"{kind} {count}" for kind, count in kinds.most_common()))
 
+    effects = Counter(slot.effect or "none" for slot in project.slots)
+    labels = {"zoom_in": "zoom in", "zoom_out": "zoom out", "none": "quietas"}
+    log(
+        "Efectos: "
+        + " · ".join(
+            f"{labels.get(effect, effect)} {count}"
+            for effect, count in effects.most_common()
+        )
+    )
+
     average = sum(slot.duration for slot in project.slots) / len(project.slots)
     log(f"Duración media: {average:.2f} s por imagen.")
 
@@ -718,9 +778,10 @@ def _log_plan(project: Project, log: Log) -> None:
         text = " ".join(slot.text.split())[:70]
         marker = " · cola" if slot.tail else ""
         kind = f" [{slot.kind}]" if slot.kind else ""
+        effect = f" · {slot.effect or 'none'}"
         log(
             f"  {slot.id} · {slot.start:6.2f}–{slot.end:6.2f} s "
-            f"({slot.duration:.2f} s, {slot.frames} f, {slot.zone}{marker}{kind}) · {text}"
+            f"({slot.duration:.2f} s, {slot.frames} f, {slot.zone}{marker}{kind}{effect}) · {text}"
         )
     if len(project.slots) > 6:
         log(f"  … y {len(project.slots) - 6} imágenes más")

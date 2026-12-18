@@ -1,8 +1,10 @@
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from errors import PlanError
 from plan import store
@@ -90,7 +92,7 @@ class StoreTest(unittest.TestCase):
             work = Path(tmp)
             project = Project(work_dir=work, input_path=Path("audio.mp3"))
             sources = []
-            for name in ("a.png", "b.png", "c.png"):
+            for name in ("a.png", "b.png", "c.png", "d.png", "e.png", "f.png"):
                 source = work / name
                 source.write_bytes(name.encode("ascii"))
                 sources.append(source)
@@ -98,26 +100,46 @@ class StoreTest(unittest.TestCase):
             targets = store.save_style_images(project, sources)
             self.assertEqual(
                 [path.name for path in targets],
-                ["style-01.png", "style-02.png", "style-03.png"],
+                [
+                    "style-01.png",
+                    "style-02.png",
+                    "style-03.png",
+                    "style-04.png",
+                    "style-05.png",
+                    "style-06.png",
+                ],
             )
 
             remaining = store.save_style_images(
-                project, [targets[0], targets[2]]
+                project, [targets[0], *targets[2:]]
             )
             self.assertEqual(
                 [path.name for path in remaining],
-                ["style-01.png", "style-03.png"],
+                [
+                    "style-01.png",
+                    "style-03.png",
+                    "style-04.png",
+                    "style-05.png",
+                    "style-06.png",
+                ],
             )
             self.assertFalse(targets[1].exists())
             self.assertTrue(targets[0].exists())
             self.assertTrue(targets[2].exists())
 
-            extra = work / "d.png"
-            extra.write_bytes(b"d")
+            extra = work / "g.png"
+            extra.write_bytes(b"g")
             after = store.save_style_images(project, [*remaining, extra])
             self.assertEqual(
                 [path.name for path in after],
-                ["style-01.png", "style-03.png", "style-04.png"],
+                [
+                    "style-01.png",
+                    "style-03.png",
+                    "style-04.png",
+                    "style-05.png",
+                    "style-06.png",
+                    "style-07.png",
+                ],
             )
 
     def test_style_images_are_copied_and_invalidate_outputs(self) -> None:
@@ -126,47 +148,159 @@ class StoreTest(unittest.TestCase):
             project = Project(work_dir=work, input_path=Path("audio.mp3"))
             project.base_pattern = "viejo"
             project.prompts = [ImagePrompt("s001", "prompt", 0, "huella")]
-            first = work / "uno.png"
-            first.write_bytes(b"uno")
-            second = work / "dos.jpg"
-            second.write_bytes(b"dos")
+            sources = []
+            for index in range(5):
+                suffix = ".jpg" if index == 1 else ".png"
+                source = work / f"img{index}{suffix}"
+                source.write_bytes(f"img{index}".encode("ascii"))
+                sources.append(source)
 
-            targets = store.save_style_images(project, [first, second])
+            targets = store.save_style_images(project, sources)
 
-            self.assertEqual([path.name for path in targets], ["style-01.png", "style-02.jpg"])
+            self.assertEqual(
+                [path.name for path in targets],
+                [
+                    "style-01.png",
+                    "style-02.jpg",
+                    "style-03.png",
+                    "style-04.png",
+                    "style-05.png",
+                ],
+            )
             self.assertTrue(all(path.is_file() for path in targets))
             self.assertEqual(project.base_pattern, "")
             self.assertEqual(project.prompts, [])
             loaded = store.load(work)
             self.assertEqual(
-                [path.name for path in loaded.style_images], ["style-01.png", "style-02.jpg"]
+                [path.name for path in loaded.style_images],
+                [
+                    "style-01.png",
+                    "style-02.jpg",
+                    "style-03.png",
+                    "style-04.png",
+                    "style-05.png",
+                ],
             )
 
-    def test_style_images_are_limited_to_five(self) -> None:
+    def test_reference_images_are_limited_by_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             project = Project(work_dir=work, input_path=Path("audio.mp3"))
             sources = []
-            for index in range(6):
+            for index in range(11):
                 path = work / f"img{index}.png"
                 path.write_bytes(b"x")
                 sources.append(path)
 
+            targets = store.save_style_images(project, sources[:10])
+            self.assertEqual(len(targets), 10)
+            self.assertEqual(len(store.load(work).style_images), 10)
             with self.assertRaises(PlanError):
                 store.save_style_images(project, sources)
+            with self.assertRaises(PlanError):
+                store.save_style_images(project, sources[:4])
+
+    def test_reference_range_reads_the_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            project = Project(work_dir=work, input_path=Path("audio.mp3"))
+            sources = []
+            for index in range(4):
+                path = work / f"img{index}.png"
+                path.write_bytes(b"x")
+                sources.append(path)
+
+            with patch.dict(
+                os.environ,
+                {
+                    "FLOWBOT_MIN_REFERENCE_IMAGES": "2",
+                    "FLOWBOT_MAX_REFERENCE_IMAGES": "3",
+                },
+            ):
+                self.assertEqual(store.save_style_images(project, sources[:2]), [
+                    work / "styles" / "style-01.png",
+                    work / "styles" / "style-02.png",
+                ])
+                with self.assertRaises(PlanError):
+                    store.save_style_images(project, sources[:4])
+                self.assertEqual(
+                    len(store.save_style_images(project, sources[:3])), 3
+                )
+
+    def test_character_mode_is_saved_and_defaults_to_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            project = Project(work_dir=work, input_path=Path("audio.mp3"))
+            store.save(project)
+            data = json.loads((work / "project.json").read_text(encoding="utf-8"))
+            self.assertTrue(data["use_character"])
+            self.assertGreaterEqual(data["version"], 11)
+
+            project.use_character = False
+            store.save(project)
+            self.assertFalse(store.load(work).use_character)
+
+            data.pop("use_character")
+            (work / "project.json").write_text(json.dumps(data), encoding="utf-8")
+            self.assertTrue(store.load(work).use_character)
+
+    def test_toggling_character_invalidates_outputs_but_keeps_the_image(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            source = Path(tmp) / "ref.png"
+            source.write_bytes(b"ref")
+            project = Project(
+                work_dir=work,
+                input_path=Path("audio.mp3"),
+                base_pattern="patrón viejo",
+                base_prompt="base vieja",
+                base_key="clave",
+                prompts=[ImagePrompt("s001", "prompt viejo")],
+            )
+            saved = store.save_reference(project, source)
+
+            store.set_character_enabled(project, False)
+
+            loaded = store.load(work)
+            self.assertFalse(loaded.use_character)
+            self.assertEqual(loaded.reference_image, saved)
+            self.assertTrue(saved.is_file())
+            self.assertEqual(loaded.base_pattern, "")
+            self.assertEqual(loaded.base_prompt, "")
+            self.assertEqual(loaded.base_key, "")
+            self.assertEqual(loaded.prompts, [])
+
+    def test_reactivating_character_does_not_delete_the_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            source = Path(tmp) / "ref.png"
+            source.write_bytes(b"ref")
+            project = Project(work_dir=work, input_path=Path("audio.mp3"))
+            saved = store.save_reference(project, source)
+            store.set_character_enabled(project, False)
+
+            store.set_character_enabled(project, True)
+
+            loaded = store.load(work)
+            self.assertTrue(loaded.use_character)
+            self.assertEqual(loaded.reference_image, saved)
+            self.assertTrue(saved.is_file())
 
     def test_clear_style_images_removes_the_copies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             project = Project(work_dir=work, input_path=Path("audio.mp3"))
-            source = work / "uno.png"
-            source.write_bytes(b"uno")
-            targets = store.save_style_images(project, [source])
+            sources = []
+            for index in range(5):
+                source = work / f"uno{index}.png"
+                source.write_bytes(b"uno")
+                sources.append(source)
+            targets = store.save_style_images(project, sources)
 
             store.clear_style_images(project)
 
             self.assertEqual(project.style_images, [])
-            self.assertFalse(targets[0].exists())
+            self.assertTrue(all(not target.exists() for target in targets))
             self.assertEqual(store.load(work).style_images, [])
 
     def test_roundtrip(self) -> None:

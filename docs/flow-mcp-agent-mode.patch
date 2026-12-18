@@ -1,5 +1,5 @@
 diff --git a/src/core.ts b/src/core.ts
-index 42f1760..9aadde3 100644
+index 42f1760..784383f 100644
 --- a/src/core.ts
 +++ b/src/core.ts
 @@ -8,7 +8,7 @@ import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithK
@@ -7,7 +7,7 @@ index 42f1760..9aadde3 100644
  import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe } from "./captions.js";
  import { presenter } from "./presenter.js";
 -import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, createCharacter, createProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration } from "./flow.js";
-+import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, configureAgentSettings, createCharacter, createProject, downloadAsset, downloadCollection, downloadProjectZip, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration, uploadFile } from "./flow.js";
++import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, configureAgentSettings, createCharacter, createProject, downloadAsset, downloadCollection, downloadProjectZip, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration, uploadFile, uploadFiles } from "./flow.js";
  import { JobQueue, type Job } from "./queue.js";
  import { BIN, COMPUTER, moveToBin } from "./platform.js";
  import { TECHNIQUES, techniqueById } from "./techniques.js";
@@ -24,7 +24,7 @@ index 42f1760..9aadde3 100644
      references: z
        .array(
          z.object({
-@@ -311,6 +311,18 @@ export const shapes = {
+@@ -311,6 +311,30 @@ export const shapes = {
        .optional()
        .describe("One list per scene, in scene order: the reference names that scene uses (empty list for none). Without it the agent decides which references fit each scene."),
    },
@@ -40,20 +40,33 @@ index 42f1760..9aadde3 100644
 +    file: z.string().min(1).describe("Absolute path of the image to upload into the open Flow project."),
 +    label: z.string().max(40).optional().describe("Short name for the uploaded asset."),
 +  },
++  upload_assets: {
++    files: z
++      .array(
++        z.object({
++          file: z.string().min(1).describe("Absolute path of the image to upload into the open Flow project."),
++          label: z.string().max(40).optional().describe("Short name for the uploaded asset."),
++        }),
++      )
++      .min(1)
++      .max(20)
++      .describe("Several images to upload into the open Flow project in one batch, accepting the rights dialog once."),
++  },
    voices: {},
    narrate: {
      project: z.string().min(1).describe("Folder for the narration audio."),
-@@ -466,6 +478,9 @@ export interface Core {
+@@ -466,6 +490,10 @@ export interface Core {
    set_key(a: Args<"set_key">): Promise<unknown>;
    continue_shot(a: Args<"continue_shot">): Promise<unknown>;
    agent(a: Args<"agent">): Promise<unknown>;
 +  agent_settings(a: Args<"agent_settings">): Promise<unknown>;
 +  upload_asset(a: Args<"upload_asset">): Promise<unknown>;
++  upload_assets(a: Args<"upload_assets">): Promise<unknown>;
 +  project_download(a: Args<"project_download">): Promise<unknown>;
    outputs(): Promise<unknown>;
    transcribe(a: Args<"transcribe">): Promise<unknown>;
    caption_preview(a: Args<"caption_preview">): Promise<unknown>;
-@@ -709,7 +724,7 @@ export class LocalCore implements Core {
+@@ -709,7 +737,7 @@ export class LocalCore implements Core {
      return `${prefix}-${String(Math.max(0, ...onDisk, ...queued) + 1).padStart(2, "0")}`;
    }
  
@@ -62,7 +75,7 @@ index 42f1760..9aadde3 100644
      const output_dir = projectDir(project);
      if (scene_references && scene_references.length !== scenes.length) {
        throw new Error(`scene_references has ${scene_references.length} entries for ${scenes.length} scenes; give one list per scene (empty for none).`);
-@@ -723,6 +738,7 @@ export class LocalCore implements Core {
+@@ -723,6 +751,7 @@ export class LocalCore implements Core {
      const job = this.queue.add({
        agent_refs: references?.length ? references : undefined,
        agent_scene_refs: references?.length ? scene_references : undefined,
@@ -70,7 +83,7 @@ index 42f1760..9aadde3 100644
        prompt: `Agent batch: ${scenes.length} images`,
        type: "image",
        max_credits: 0,
-@@ -735,6 +751,24 @@ export class LocalCore implements Core {
+@@ -735,6 +764,36 @@ export class LocalCore implements Core {
      return { output_dir, jobs: [jobView(job)] };
    }
  
@@ -82,6 +95,18 @@ index 42f1760..9aadde3 100644
 +  // Upload only: adds an image to the open project and accepts the rights dialog. No generation.
 +  async upload_asset({ file, label }: Args<"upload_asset">) {
 +    return { name: await uploadFile(file, label || "reference") };
++  }
++
++  // Upload only, one batch: hands every image to Flow in a single file chooser.
++  async upload_assets({ files }: Args<"upload_assets">) {
++    return {
++      results: await uploadFiles(
++        files.map((item, index) => ({
++          file: item.file,
++          label: item.label || `reference-${index + 1}`,
++        })),
++      ),
++    };
 +  }
 +
 +  // The whole project as one ZIP (top bar More options -> Download project), unpacked into its own folder. Files
@@ -96,7 +121,7 @@ index 42f1760..9aadde3 100644
      const output_dir = projectDir(project);
      const job = this.queue.add({ prompt, type: "video", max_credits: 0, edit_asset: asset, download_quality, output_dir, file_stem: this.nextStem(output_dir, "edit") });
 diff --git a/src/flow.ts b/src/flow.ts
-index 1433341..8b49b7f 100644
+index 1433341..c64ef78 100644
 --- a/src/flow.ts
 +++ b/src/flow.ts
 @@ -20,6 +20,18 @@ const IMAGE_TIMEOUT_MS = 3 * 60_000;
@@ -159,7 +184,39 @@ index 1433341..8b49b7f 100644
  }
  
  // The agent settings panel replaces the composer, hiding the Agent button. Back leaves it; since 2026-11-21 the defaults
-@@ -562,6 +595,49 @@ export function stageCopy(file: string, dest: string): void {
+@@ -539,6 +572,31 @@ async function waitForUpload(page: Page, name: string, timeoutMs: number): Promi
+   await pause(page, 1000);
+ }
+ 
++// Waits for a whole batch of uploads at once. Returns the names that finished before the timeout; the caller
++// retries only the missing ones one by one.
++async function waitForUploads(page: Page, job: Job, names: string[], timeoutMs: number): Promise<Set<string>> {
++  const found = new Set<string>();
++  const pending = new Set(names);
++  const deadline = Date.now() + timeoutMs;
++  while (pending.size && Date.now() < deadline) {
++    for (const name of [...pending]) {
++      const tile = page
++        .locator(`flow-grid-tile-container[aria-label="${name.replace(/"/g, '\\"')}"]:has([data-media-id])`)
++        .first();
++      if ((await tile.count().catch(() => 0)) > 0) {
++        found.add(name);
++        pending.delete(name);
++      }
++    }
++    if (pending.size) {
++      await acceptUploadRights(page, job);
++      await pause(page, 500);
++    }
++  }
++  if (found.size) await pause(page, 1000);
++  return found;
++}
++
+ // Copies a file the caller named into our staging folder. On a Mac, Desktop, Documents and Downloads are protected
+ // per app, and the process Claude Desktop starts may not read them (2026-12-06: a reference under ~/Desktop failed an
+ // agent batch with "EPERM ... copyfile"). copyfile also copies extended attributes, so a plain read is tried before
+@@ -562,6 +620,66 @@ export function stageCopy(file: string, dest: string): void {
    }
  }
  
@@ -206,10 +263,27 @@ index 1433341..8b49b7f 100644
 +  }
 +}
 +
++function uploadJob(): Job {
++  return {
++    id: `upload-${Date.now().toString(36)}`,
++    status: "running",
++    params: {
++      prompt: "upload",
++      type: "image",
++      max_credits: 0,
++      output_dir: "",
++      file_stem: "upload",
++    },
++    files: [],
++    attempts: 0,
++    createdAt: new Date().toISOString(),
++  };
++}
++
  // Uploads under a unique filename so the asset can be picked unambiguously afterwards.
  // "asset:<name>" refers to something already in the Flow project (image, video, character) and skips the upload.
  async function uploadAsset(page: Page, job: Job, file: string, label: string): Promise<string> {
-@@ -575,10 +651,34 @@ async function uploadAsset(page: Page, job: Job, file: string, label: string): P
+@@ -575,10 +693,114 @@ async function uploadAsset(page: Page, job: Job, file: string, label: string): P
    const chooser = page.waitForEvent("filechooser", { timeout: 10_000 });
    await page.getByRole("menuitem", { name: "Upload", exact: true }).click();
    await (await chooser).setFiles(staged);
@@ -224,27 +298,107 @@ index 1433341..8b49b7f 100644
 +  // Agent mode hides the media menu, so any upload has to happen with it off. It is
 +  // left off on purpose: configureAgentSettings and runAgentBatch turn it back on.
 +  await setAgentMode(page, false).catch(() => {});
-+  const job: Job = {
-+    id: `upload-${Date.now().toString(36)}`,
-+    status: "running",
-+    params: {
-+      prompt: "upload",
-+      type: "image",
-+      max_credits: 0,
-+      output_dir: "",
-+      file_stem: "upload",
-+    },
-+    files: [],
-+    attempts: 0,
-+    createdAt: new Date().toISOString(),
-+  };
-+  return uploadAsset(page, job, file, label);
++  return uploadAsset(page, uploadJob(), file, label);
++}
++
++export interface UploadEntry {
++  file: string;
++  label: string;
++}
++
++export interface UploadOutcome {
++  name?: string;
++  error?: string;
++}
++
++// One file chooser for the whole batch: Flow receives every staged file at once and processes them in parallel.
++// If the upload input is single-file, or some files fail to appear, only the missing ones fall back to uploadAsset.
++export async function uploadFiles(entries: UploadEntry[]): Promise<UploadOutcome[]> {
++  const results: UploadOutcome[] = entries.map(() => ({}));
++  const used = new Set<string>();
++  const labels = entries.map((entry, index) => {
++    const base =
++      (entry.label || `reference-${index + 1}`)
++        .toLowerCase()
++        .replace(/[^a-z0-9]+/g, "-")
++        .replace(/^-|-$/g, "")
++        .slice(0, 24) || `ref${index + 1}`;
++    let label = base;
++    let n = 2;
++    while (used.has(label)) label = `${base}-${n++}`.slice(0, 32);
++    used.add(label);
++    return label;
++  });
++
++  const job = uploadJob();
++  const pending: { index: number; file: string; label: string; name: string; staged: string }[] = [];
++  let batchDir = "";
++  for (const [index, entry] of entries.entries()) {
++    if (entry.file.startsWith(ASSET_PREFIX)) {
++      results[index] = { name: entry.file.slice(ASSET_PREFIX.length).trim() };
++      continue;
++    }
++    if (!existsSync(entry.file)) {
++      results[index] = { error: `File not found: ${entry.file}` };
++      continue;
++    }
++    const label = labels[index];
++    const name = `fm-${job.id}-${label}${extname(entry.file).toLowerCase()}`;
++    try {
++      if (!batchDir) batchDir = mkdtempSync(join(tmpdir(), "flow-mcp-"));
++      const staged = join(batchDir, name);
++      stageCopy(entry.file, staged);
++      pending.push({ index, file: entry.file, label, name, staged });
++    } catch (err) {
++      results[index] = { error: err instanceof Error ? err.message : String(err) };
++    }
++  }
++  if (!pending.length) return results;
++
++  const page = await getFlowPage();
++  await setAgentMode(page, false).catch(() => {});
++  let remaining = [...pending];
++  try {
++    await scrollToTop(page);
++    await page.getByRole("button", { name: "Add media menu" }).click();
++    const chooser = page.waitForEvent("filechooser", { timeout: 10_000 });
++    await page.getByRole("menuitem", { name: "Upload", exact: true }).click();
++    const fileChooser = await chooser;
++    let multiple = pending.length > 1;
++    try {
++      multiple = fileChooser.isMultiple();
++    } catch {
++      // Older Playwright without isMultiple: try the batch and fall back on error.
++    }
++    const batch = multiple ? remaining : remaining.slice(0, 1);
++    await fileChooser.setFiles(batch.map((item) => item.staged));
++    await acceptUploadRights(page, job);
++    const found = await waitForUploads(page, job, batch.map((item) => item.name), 90_000);
++    for (const item of batch) {
++      if (found.has(item.name)) results[item.index] = { name: item.name };
++    }
++    remaining = remaining.filter((item) => !results[item.index].name);
++  } catch {
++    // The chooser rejected the batch (for example, a single-file input): upload everything individually.
++    remaining = pending.filter((item) => !results[item.index].name);
++    await page.keyboard.press("Escape").catch(() => {});
++    await pause(page, 300);
++  }
++  const retryJob = uploadJob();
++  for (const item of remaining) {
++    try {
++      results[item.index] = { name: await uploadAsset(page, retryJob, item.file, item.label) };
++    } catch (err) {
++      results[item.index] = { error: err instanceof Error ? err.message : String(err) };
++    }
++  }
++  return results;
 +}
 +
  const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  
  // Options read "<name>", "<name> Image|Video|Avatar" or "<voice> <description>", so match on the leading name.
-@@ -951,6 +1051,48 @@ async function downloadOpenCollection(page: Page, timeoutMs: number): Promise<st
+@@ -951,6 +1173,48 @@ async function downloadOpenCollection(page: Page, timeoutMs: number): Promise<st
    return zip;
  }
  
@@ -293,7 +447,7 @@ index 1433341..8b49b7f 100644
  // Unpacks a collection ZIP. With `wanted`, each image is saved as its stem (matched by the media id in its name);
  // without, every image keeps its own name. Returns the saved files and the ids that were not in the ZIP.
  function unpackCollection(zip: string, dir: string, wanted?: { id: string; stem: string }[]): { files: string[]; saved: Map<string, string> } {
-@@ -969,12 +1111,16 @@ function unpackCollection(zip: string, dir: string, wanted?: { id: string; stem:
+@@ -969,12 +1233,16 @@ function unpackCollection(zip: string, dir: string, wanted?: { id: string; stem:
        return { files, saved };
      }
      const byId = new Map<string, string>();
@@ -312,7 +466,7 @@ index 1433341..8b49b7f 100644
        if (!p) continue;
        const dest = `${w.stem}${extensionOf(p)}`;
        copyFileSync(p, dest);
-@@ -1246,11 +1392,17 @@ async function ensureProjectGrid(page: Page): Promise<void> {
+@@ -1246,11 +1514,17 @@ async function ensureProjectGrid(page: Page): Promise<void> {
  }
  
  // Drives one generation in the Flow tab and returns the downloaded file paths.
@@ -331,7 +485,7 @@ index 1433341..8b49b7f 100644
  
    await ensureProjectGrid(page);
    await closeAgentPanel(page);
-@@ -1641,18 +1793,21 @@ export async function createCharacter(c: CharacterParams, job?: Job): Promise<{
+@@ -1641,18 +1915,21 @@ export async function createCharacter(c: CharacterParams, job?: Job): Promise<{
      if (!c.describe) throw new Error("Pass either an image or a description for the character.");
      if (job) job.progress = "drawing the character";
      const dir = join(process.env.FLOW_MCP_OUTPUT ?? join(homedir(), "flow-mcp-out"), "_cast");
@@ -365,7 +519,7 @@ index 1433341..8b49b7f 100644
      portrait = made[0];
      c = { ...c, image: portrait };
    }
-@@ -1937,26 +2092,35 @@ async function setAgentMode(page: Page, on: boolean): Promise<void> {
+@@ -1937,26 +2214,35 @@ async function setAgentMode(page: Page, on: boolean): Promise<void> {
  }
  
  // "Never" lets the agent generate without asking; it is switched back to "Always" as soon as the batch ends.
@@ -406,7 +560,7 @@ index 1433341..8b49b7f 100644
      }
      await pause(page, 300);
      // The old panel had a Save button; the new one saves as you go.
-@@ -1967,6 +2131,21 @@ async function setAgentSettings(page: Page, confirm: "Always" | "Never", imageAs
+@@ -1967,6 +2253,21 @@ async function setAgentSettings(page: Page, confirm: "Always" | "Never", imageAs
      // Saved or not, never leave the panel covering the composer: the next step needs the Agent button.
      await closeAgentSettings(page);
    }
@@ -428,7 +582,7 @@ index 1433341..8b49b7f 100644
  }
  
  // "Reuse prompt" on an agent-made tile opens the agent's session panel, which hides the normal composer.
-@@ -1987,44 +2166,277 @@ async function closeAgentSession(page: Page): Promise<void> {
+@@ -1987,44 +2288,277 @@ async function closeAgentSession(page: Page): Promise<void> {
    await pause(page, 400);
  }
  
@@ -740,7 +894,7 @@ index 1433341..8b49b7f 100644
  }
  
  interface RoundOutcome {
-@@ -2038,8 +2450,9 @@ interface RoundOutcome {
+@@ -2038,8 +2572,9 @@ interface RoundOutcome {
  // Scenes per request to Flow's agent. 17 and 20 worked; 30 and 39 came back with nothing drawn (2026-11-07).
  const AGENT_CHUNK = 20;
  
@@ -752,7 +906,7 @@ index 1433341..8b49b7f 100644
  // Bulk downloads go at an even, human pace: as quick as the steps allow (about 2.5 s), then held to a random 4-4.4 s each
  // (the user's call, 2026-10-19), in the spirit of the random pauses between generations. Before, each took ~5.6 s.
  const downloadPace = () => 4000 + Math.random() * 400;
-@@ -2056,6 +2469,70 @@ function step(job: Job, text: string | undefined): void {
+@@ -2056,6 +2591,70 @@ function step(job: Job, text: string | undefined): void {
  // One collection per batch, named after its folder and job, so a rerun never mixes with an older set.
  const collectionFor = (job: Job) => `${basename(job.params.output_dir)}-${job.id}`;
  
@@ -823,7 +977,7 @@ index 1433341..8b49b7f 100644
  async function agentRound(
    page: Page,
    job: Job,
-@@ -2069,6 +2546,7 @@ async function agentRound(
+@@ -2069,6 +2668,7 @@ async function agentRound(
    const aspect = s.aspect_ratio ?? "16:9";
    const base = Number(s.file_stem.match(/\d+/)?.[0] ?? 1);
    const numberOf = (i: number) => s.agent_numbers?.[i] ?? base + i;
@@ -831,7 +985,25 @@ index 1433341..8b49b7f 100644
    await ensureProjectGrid(page);
    const seenBefore = await scanGrid(page);
    // Ids are unique per generation; titles are not (the agent reuses wording), so only id-less tiles fall back to a name.
-@@ -2107,7 +2585,16 @@ async function agentRound(
+@@ -2099,15 +2699,32 @@ async function agentRound(
+       return `Scene ${numberOf(i)}${tag}: ${scenes[i].replace(/\s*\n+\s*/g, " ").trim()}`;
+     })
+     .join(" ");
++  const hasHost = refs.some((r) => r.name.toLowerCase() === "host");
+   const legend = refs.length
+     ? ` The ${refs.length} attached image(s) are references: ${refs.map((r, k) => `${assets[k] ?? `image ${k + 1}`} is ${r.name}`).join("; ")}. ` +
+-      `Whenever a scene shows one of them, keep it exactly as it looks in its reference (face, hair, clothing, shape, colours), ` +
+-      `but stage each scene as its own description says; the references are for likeness only, never copy their pose or background.`
++      `Keep a similar color palette across every image: same dominant and accent colors as the references, ` +
++      `consistent lighting and color temperature, no random palette shifts between scenes. ` +
++      (hasHost
++        ? `The reference named "host" is the recurring character: whenever it appears, keep its face, hair, clothing, shape and colours exactly as in that reference. `
++        : `There is no fixed host character: introduce characters only when the story or a scene calls for them. `) +
++      `References named "ref-N" (or "style-N") are style and scenery references: use them for technique, linework, ` +
++      `shading, rendering, palette, lighting, places, set design, props and recurring visual elements; keep those ` +
++      `elements consistent when a scene uses them, but stage each scene as its own description says and never copy ` +
++      `their poses or framing into every scene unless the scene asks for it.`
+     : "";
    const lead = retry
      ? `${indexes.length} image(s) from the last batch failed to generate. Generate them again now, one image per scene`
      : `Generate exactly ${indexes.length} separate images, one image per scene, in scene order`;
@@ -849,7 +1021,7 @@ index 1433341..8b49b7f 100644
    await composerBox(page).click();
    await page.keyboard.insertText(ask);
    await pause(page, 800);
-@@ -2116,34 +2603,10 @@ async function agentRound(
+@@ -2116,34 +2733,10 @@ async function agentRound(
    const textBefore = new Set((await page.locator("body").innerText().catch(() => "")).split("\n").map((l) => l.trim()));
    await start.click();
  
@@ -888,7 +1060,7 @@ index 1433341..8b49b7f 100644
    if (!fresh.length) {
      // Nothing drawn: keep what the agent wrote instead, so the reason reaches the user rather than a silent retry.
      const reply = (await page.locator("body").innerText().catch(() => ""))
-@@ -2152,43 +2615,47 @@ async function agentRound(
+@@ -2152,43 +2745,47 @@ async function agentRound(
        .filter((l) => l.length > 25 && !textBefore.has(l) && !/^\d+%/.test(l) && !l.startsWith("Generate exactly") && !l.includes("Scene 1"))
        .join(" ")
        .slice(0, 600);
@@ -964,7 +1136,7 @@ index 1433341..8b49b7f 100644
      files.push(...saved.values());
    } else {
      for (const w of wanted) {
-@@ -2358,8 +2825,17 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
+@@ -2358,8 +2955,17 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
      }
      step(job, "switching Agent mode on");
      await setAgentMode(page, true);
@@ -984,7 +1156,7 @@ index 1433341..8b49b7f 100644
      rounds: for (let round = 0; round < 3; round++) {
        const todo = scenes.map((_, i) => i).filter((i) => !done.has(i));
        if (!todo.length) break;
-@@ -2389,12 +2865,14 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
+@@ -2389,12 +2995,14 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
      // ends with every image.
      else agentProblem = (err as Error).message;
    } finally {
@@ -1003,7 +1175,7 @@ index 1433341..8b49b7f 100644
    }
  
    // Agent mode failing outright is NOT a reason to make the whole batch one image at a time (the user, 2026-11-07:
-@@ -2427,9 +2905,10 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
+@@ -2427,9 +3035,10 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
      return picked.length ? picked.map(({ r, k }) => (s.agent_ref_assets?.[k] ? `${ASSET_PREFIX}${s.agent_ref_assets[k]}` : r.image)) : undefined;
    };
    // One by one is only for the odd scene a working agent dropped. More than a few go back as "still failed", and
@@ -1030,15 +1202,16 @@ index c6e75fc..728e3d2 100644
    // the numbers run on from file_stem.
    agent_numbers?: number[];
 diff --git a/src/remote.ts b/src/remote.ts
-index 37bc4df..c8bcada 100644
+index 37bc4df..c686564 100644
 --- a/src/remote.ts
 +++ b/src/remote.ts
-@@ -80,6 +80,9 @@ export class RemoteCore implements Core {
+@@ -80,6 +80,10 @@ export class RemoteCore implements Core {
    set_key = (a: unknown) => call("set_key", a);
    continue_shot = (a: unknown) => call("continue_shot", stageFiles(a));
    agent = (a: unknown) => call("agent", stageFiles(a));
 +  agent_settings = (a: unknown) => call("agent_settings", a);
 +  upload_asset = (a: unknown) => call("upload_asset", stageFiles(a));
++  upload_assets = (a: unknown) => call("upload_assets", stageFiles(a));
 +  project_download = (a: unknown) => call("project_download", a);
    outputs = () => call("outputs", {});
    // Captions, like narration, run here: they never touch the Flow Chrome.

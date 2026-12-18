@@ -1,8 +1,10 @@
 import json
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import config
 from errors import LLMError, StopRequested
@@ -67,6 +69,17 @@ class PayloadFakeLLM(FakeLLM):
 
     def json(self, system: str, user: str, image=None):
         self.payloads.append(json.loads(user))
+        return super().json(system, user, image=image)
+
+
+class RecordingLLM(FakeLLM):
+    def __init__(self) -> None:
+        self.systems: list[str] = []
+        self.images: list = []
+
+    def json(self, system: str, user: str, image=None):
+        self.systems.append(system)
+        self.images.append(image)
         return super().json(system, user, image=image)
 
 
@@ -228,7 +241,8 @@ class PromptsTest(unittest.TestCase):
 
             self.assertIn("REFERENCE", base)
             self.assertEqual(len(items), 2)
-            self.assertTrue(any("imagen de referencia" in message for message in logs))
+            self.assertTrue(any("imágenes de referencia" in message for message in logs))
+            self.assertIn("similar color palette", base)
 
     def test_every_prompt_starts_with_the_base_pattern(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -260,7 +274,7 @@ class PromptsTest(unittest.TestCase):
             self.assertTrue(batches)
             slots = batches[0]["slots"]
             self.assertTrue(all("duration_seconds" not in slot for slot in slots))
-            self.assertTrue(all("kind" in slot and "why" in slot for slot in slots))
+            self.assertTrue(all("kind" in slot and "text" in slot for slot in slots))
 
     def test_prompts_system_allows_english_text(self) -> None:
         self.assertIn("English text is allowed", prompts.PROMPTS_SYSTEM)
@@ -284,6 +298,18 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("Recurring host character", text)
         self.assertIn("when they appear", text)
         self.assertIn("matching the reference image style", text)
+
+    def test_reference_system_prompt_uses_the_configured_maximum(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, count=1)
+            llm = RecordingLLM()
+            with patch.dict(os.environ, {"FLOWBOT_MAX_REFERENCE_IMAGES": "7"}):
+                prompts.generate_base_prompt(
+                    project, Transcript("es", 6, [], "x"), llm, "", lambda _message: None
+                )
+
+        self.assertIn("up to 7 reference images", llm.systems[0])
+        self.assertNotIn("up to 10", llm.systems[0])
 
     def test_legacy_cinematic_style_is_discarded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -338,7 +364,8 @@ class PromptsTest(unittest.TestCase):
                 lambda _message: None,
             )
 
-            self.assertEqual(base, "REFERENCE DESCRIPTION")
+            self.assertIn("REFERENCE DESCRIPTION", base)
+            self.assertIn("similar color palette", base)
             self.assertEqual(llm.images[-1], [reference])
 
     def test_base_prompt_falls_back_to_template(self) -> None:
@@ -354,7 +381,8 @@ class PromptsTest(unittest.TestCase):
             )
 
             self.assertIn("cinematic", base)
-            self.assertIn("consistent character", base)
+            self.assertIn("consistent color palette", base)
+            self.assertIn("similar color palette", base)
 
     def test_base_prompt_with_rejected_image_retries_without_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -372,7 +400,8 @@ class PromptsTest(unittest.TestCase):
                 logs.append,
             )
 
-            self.assertEqual(base, "REFERENCE DESCRIPTION")
+            self.assertIn("REFERENCE DESCRIPTION", base)
+            self.assertIn("similar color palette", base)
             self.assertTrue(any("imágenes de referencia" in message for message in logs))
 
     def test_template_provider_gets_a_template_base_prompt(self) -> None:
@@ -392,6 +421,7 @@ class PromptsTest(unittest.TestCase):
 
             self.assertIn("cinematic", base)
             self.assertIn("reference image", base)
+            self.assertIn("similar color palette", base)
 
 class FlakyLLM(FakeLLM):
     """Se come el último slot del primer intento y lo devuelve en el reintento."""
@@ -490,7 +520,8 @@ class StyleImagesTest(unittest.TestCase):
             )
 
             self.assertEqual(llm.images[0], [host, *styles])
-            self.assertIn("example scenes", base.lower())
+            self.assertIn("reference images", base.lower())
+            self.assertIn("similar color palette", base.lower())
 
     def test_base_key_changes_with_the_examples(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -522,7 +553,8 @@ class StyleImagesTest(unittest.TestCase):
             )
 
             self.assertEqual(llm.images[0], styles)
-            self.assertIn("example scenes", base.lower())
+            self.assertIn("reference images", base.lower())
+            self.assertIn("similar color palette", base.lower())
 
     def test_rejected_multi_image_falls_back_to_the_character(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -539,6 +571,112 @@ class StyleImagesTest(unittest.TestCase):
             self.assertTrue(
                 any("imágenes de referencia" in message for message in logs)
             )
+
+
+class NoCharacterTest(unittest.TestCase):
+    def _project(self, tmp: str):
+        project = make_project(tmp, count=2)
+        host = Path(tmp) / "reference.png"
+        host.write_bytes(b"host")
+        refs = [Path(tmp) / f"ref-{index}.png" for index in range(1, 4)]
+        for path in refs:
+            path.write_bytes(b"ref")
+        project.use_character = False
+        project.reference_image = host
+        project.style_images = refs
+        return project, host, refs
+
+    def test_without_character_ignores_host_and_uses_reference_images(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project, host, refs = self._project(tmp)
+            llm = RecordingLLM()
+
+            base = prompts.generate_base_prompt(
+                project, Transcript("es", 6, [], "x"), llm, "", lambda _message: None
+            )
+
+            self.assertEqual(llm.images[0], refs)
+            self.assertNotIn(host, llm.images[0])
+            self.assertIn("reference images", base.lower())
+            self.assertIn("similar color palette", base.lower())
+            self.assertNotIn("host character", base.lower())
+            self.assertIn("no mandatory protagonist", llm.systems[0].lower())
+
+    def test_character_toggle_changes_the_base_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project, _host, _refs = self._project(tmp)
+            transcript = Transcript("es", 6, [], "x")
+            project.use_character = True
+            with_character = prompts._base_key(project, transcript)
+            project.use_character = False
+            without_character = prompts._base_key(project, transcript)
+
+            self.assertNotEqual(with_character, without_character)
+
+    def test_template_prompts_without_character_never_mention_a_host(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, count=3)
+            project.use_character = False
+            project.style = "cinematic"
+            template = type("Template", (), {"name": "template"})()
+
+            base, items = prompts.generate(
+                project, Transcript("es", 9, [], "x"), template
+            )
+
+            self.assertNotIn("host character", base.lower())
+            self.assertIn("similar color palette", base.lower())
+            self.assertTrue(
+                all("host character" not in item.prompt.lower() for item in items)
+            )
+            self.assertTrue(
+                all("similar color palette" in item.prompt.lower() for item in items)
+            )
+
+    def test_no_character_system_prompt_does_not_force_a_host(self) -> None:
+        self.assertNotIn("host character", prompts.PROMPTS_NO_CHARACTER_SYSTEM.lower())
+        self.assertIn("no fixed host", prompts.PROMPTS_NO_CHARACTER_SYSTEM.lower())
+        self.assertIn("similar color palette", prompts.PROMPTS_NO_CHARACTER_SYSTEM.lower())
+
+    def test_character_prompts_include_the_palette_rule(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, count=2)
+            reference = Path(tmp) / "reference.png"
+            reference.write_bytes(b"png")
+            project.reference_image = reference
+
+            base, items = prompts.generate(
+                project, Transcript("es", 6, [], "x"), FakeLLM()
+            )
+
+            self.assertIn("similar color palette", base.lower())
+            self.assertTrue(
+                all("similar color palette" in item.prompt.lower() for item in items)
+            )
+
+    def test_reference_images_are_capped_at_ten(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, count=1)
+            paths = []
+            for index in range(11):
+                path = Path(tmp) / f"ref-{index}.png"
+                path.write_bytes(b"ref")
+                paths.append(path)
+            project.style_images = paths
+
+            self.assertEqual(len(prompts._reference_images(project)), 10)
+
+    def test_batch_payload_marks_when_there_is_no_fixed_character(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(tmp, count=2)
+            project.use_character = False
+            llm = PayloadFakeLLM()
+
+            prompts.generate(project, Transcript("es", 6, [], "x"), llm)
+
+            batches = [payload for payload in llm.payloads if "slots" in payload]
+            self.assertTrue(batches)
+            self.assertTrue(all(payload["fixed_character"] is False for payload in batches))
 
 
 class PayloadWindowTest(unittest.TestCase):

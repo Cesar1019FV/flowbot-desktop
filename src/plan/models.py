@@ -11,7 +11,7 @@ from typing import Any
 # ------------------------------------------------------------------ reglas
 MIN_SHOT_SECONDS = 0.8   # por debajo, el ojo ve un parpadeo
 MAX_SHOT_SECONDS = 8.0   # por encima, la imagen se queda muerta
-MAX_STYLE_IMAGES = 5     # escenas de ejemplo que definen el estilo del proyecto
+EFFECTS = ("none", "zoom_in", "zoom_out")   # movimiento de cámara por escena
 
 
 @dataclass
@@ -165,7 +165,7 @@ class Slot:
     zone: str = ""
     tail: bool = False
     kind: str = ""
-    why: str = ""
+    effect: str = "none"   # none | zoom_in | zoom_out
 
     @property
     def duration(self) -> float:
@@ -182,7 +182,7 @@ class Slot:
             "zone": self.zone,
             "tail": self.tail,
             "kind": self.kind,
-            "why": self.why,
+            "effect": self.effect,
         }
 
     @classmethod
@@ -197,7 +197,7 @@ class Slot:
             zone=str(data.get("zone", "")),
             tail=bool(data.get("tail", False)),
             kind=str(data.get("kind", "")),
-            why=str(data.get("why", "")),
+            effect=str(data.get("effect") or "none"),
         )
 
 
@@ -208,10 +208,15 @@ class Beat:
     first: int
     last: int
     kind: str = "scene"
-    why: str = ""
+    effect: str = "none"
 
     def to_dict(self) -> dict[str, Any]:
-        return {"first": self.first, "last": self.last, "kind": self.kind, "why": self.why}
+        return {
+            "first": self.first,
+            "last": self.last,
+            "kind": self.kind,
+            "effect": self.effect,
+        }
 
 
 @dataclass
@@ -385,6 +390,7 @@ class Project:
     work_dir: Path
     input_path: Path
     reference_image: Path | None = None
+    use_character: bool = True
     style_images: list[Path] = field(default_factory=list)
     language: str = ""
     fps: float = 60.0
@@ -396,6 +402,7 @@ class Project:
     llm_model: str = ""
     style: str = ""
     video_title: str = ""
+    channel_prompt: str = ""
     video_info: str = ""
     base_prompt: str = ""
     base_pattern: str = ""
@@ -426,10 +433,6 @@ class Project:
     @property
     def images_dir(self) -> Path:
         return self.work_dir / "images"
-
-    @property
-    def segments_dir(self) -> Path:
-        return self.work_dir / "segments"
 
     @property
     def video_path(self) -> Path:
@@ -469,9 +472,10 @@ class Project:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "version": 10,
+            "version": 13,
             "input_path": self._store_path(self.input_path),
             "reference_image": self._store_path(self.reference_image),
+            "use_character": self.use_character,
             "style_images": [self._store_path(path) for path in self.style_images],
             "language": self.language,
             "fps": self.fps,
@@ -483,6 +487,7 @@ class Project:
             "llm_model": self.llm_model,
             "style": self.style,
             "video_title": self.video_title,
+            "channel_prompt": self.channel_prompt,
             "video_info": self.video_info,
             "base_prompt": self.base_prompt,
             "base_pattern": self.base_pattern,
@@ -515,6 +520,7 @@ class Project:
             work_dir=work_dir,
             input_path=Path(str(data.get("input_path") or "")).expanduser(),
             reference_image=Path(reference).expanduser() if reference else None,
+            use_character=bool(data.get("use_character", True)),
             style_images=styles,
             language=str(data.get("language", "")),
             fps=float(data.get("fps", 60.0)),
@@ -526,6 +532,7 @@ class Project:
             llm_model=str(data.get("llm_model", "")),
             style=str(data.get("style", "")),
             video_title=str(data.get("video_title", "")),
+            channel_prompt=str(data.get("channel_prompt", "")),
             video_info=str(data.get("video_info", "")),
             base_prompt=str(data.get("base_prompt", "")),
             base_pattern=str(data.get("base_pattern", "")),

@@ -13,6 +13,7 @@ from typing import Callable, Sequence
 
 from errors import PlanError
 from plan.models import (
+    EFFECTS,
     MAX_SHOT_SECONDS,
     MIN_SHOT_SECONDS,
     Beat,
@@ -196,10 +197,10 @@ def _repair_beats(beats: Sequence[Beat], words: Sequence[Word]) -> tuple[int, li
             repairs += 1
             if queue:
                 following = queue.pop(0)
-                queue.insert(0, Beat(beat.first, following.last, beat.kind, beat.why))
+                queue.insert(0, Beat(beat.first, following.last, beat.kind, beat.effect))
             elif result:
                 previous = result.pop()
-                result.append(Beat(previous.first, beat.last, previous.kind, previous.why))
+                result.append(Beat(previous.first, beat.last, previous.kind, previous.effect))
             else:
                 result.append(beat)
             continue
@@ -208,8 +209,8 @@ def _repair_beats(beats: Sequence[Beat], words: Sequence[Word]) -> tuple[int, li
             split = _split_point(words, beat)
             if split is not None:
                 repairs += 1
-                queue.insert(0, Beat(split + 1, beat.last, beat.kind, beat.why))
-                queue.insert(0, Beat(beat.first, split, beat.kind, beat.why))
+                queue.insert(0, Beat(split + 1, beat.last, beat.kind, beat.effect))
+                queue.insert(0, Beat(beat.first, split, beat.kind, beat.effect))
                 continue
 
         result.append(beat)
@@ -308,7 +309,7 @@ def _beat_slots(
                 zone=zone.label,
                 tail=position == len(frames),
                 kind=beat.kind,
-                why=beat.why,
+                effect=_safe_effect(beat.effect),
             )
         )
     return slots
@@ -505,6 +506,21 @@ def _zone_at(moment: float, zones: Sequence[ZoneRule]) -> ZoneRule:
     return zones[-1]
 
 
+def _safe_effect(value: str) -> str:
+    return value if value in EFFECTS else "none"
+
+
+def _local_effect(position: int, seconds: float) -> str:
+    """Sin IA, un patrón suave: solo se mueven las escenas con recorrido."""
+    if seconds < 2.0:
+        return "none"
+    if position % 5 == 1:
+        return "zoom_in"
+    if position % 5 == 3:
+        return "zoom_out"
+    return "none"
+
+
 def _slots(
     path: Sequence[int],
     transcript: Transcript,
@@ -530,6 +546,7 @@ def _slots(
                 text=_text_between(transcript.words, start, end),
                 zone=zone.label,
                 tail=frames not in frames_by_zone[id(zone)],
+                effect=_local_effect(position, frames / fps),
             )
         )
 

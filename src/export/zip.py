@@ -55,7 +55,9 @@ def _seo_text(project: Project) -> str:
 def _manifest_csv(project: Project) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(["index", "slot_id", "start", "end", "duration", "frames", "image", "text"])
+    writer.writerow([
+        "index", "slot_id", "start", "end", "duration", "frames", "effect", "image", "text"
+    ])
     for slot in project.slots:
         image = project.image_path(slot)
         writer.writerow([
@@ -65,6 +67,7 @@ def _manifest_csv(project: Project) -> str:
             f"{slot.end:.3f}",
             f"{slot.duration:.3f}",
             slot.frames,
+            slot.effect or "none",
             image.name if image.exists() else "",
             " ".join(slot.text.split()),
         ])

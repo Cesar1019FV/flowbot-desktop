@@ -8,7 +8,7 @@ import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithK
 import { extractFirstFrame, extractFrameAt, extractLastFrame } from "./chain.js";
 import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe } from "./captions.js";
 import { presenter } from "./presenter.js";
-import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, configureAgentSettings, createCharacter, createProject, downloadAsset, downloadCollection, downloadProjectZip, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration, uploadFile } from "./flow.js";
+import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, configureAgentSettings, createCharacter, createProject, downloadAsset, downloadCollection, downloadProjectZip, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration, uploadFile, uploadFiles } from "./flow.js";
 import { JobQueue, type Job } from "./queue.js";
 import { BIN, COMPUTER, moveToBin } from "./platform.js";
 import { TECHNIQUES, techniqueById } from "./techniques.js";
@@ -323,6 +323,18 @@ export const shapes = {
     file: z.string().min(1).describe("Absolute path of the image to upload into the open Flow project."),
     label: z.string().max(40).optional().describe("Short name for the uploaded asset."),
   },
+  upload_assets: {
+    files: z
+      .array(
+        z.object({
+          file: z.string().min(1).describe("Absolute path of the image to upload into the open Flow project."),
+          label: z.string().max(40).optional().describe("Short name for the uploaded asset."),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .describe("Several images to upload into the open Flow project in one batch, accepting the rights dialog once."),
+  },
   voices: {},
   narrate: {
     project: z.string().min(1).describe("Folder for the narration audio."),
@@ -480,6 +492,7 @@ export interface Core {
   agent(a: Args<"agent">): Promise<unknown>;
   agent_settings(a: Args<"agent_settings">): Promise<unknown>;
   upload_asset(a: Args<"upload_asset">): Promise<unknown>;
+  upload_assets(a: Args<"upload_assets">): Promise<unknown>;
   project_download(a: Args<"project_download">): Promise<unknown>;
   outputs(): Promise<unknown>;
   transcribe(a: Args<"transcribe">): Promise<unknown>;
@@ -759,6 +772,18 @@ export class LocalCore implements Core {
   // Upload only: adds an image to the open project and accepts the rights dialog. No generation.
   async upload_asset({ file, label }: Args<"upload_asset">) {
     return { name: await uploadFile(file, label || "reference") };
+  }
+
+  // Upload only, one batch: hands every image to Flow in a single file chooser.
+  async upload_assets({ files }: Args<"upload_assets">) {
+    return {
+      results: await uploadFiles(
+        files.map((item, index) => ({
+          file: item.file,
+          label: item.label || `reference-${index + 1}`,
+        })),
+      ),
+    };
   }
 
   // The whole project as one ZIP (top bar More options -> Download project), unpacked into its own folder. Files

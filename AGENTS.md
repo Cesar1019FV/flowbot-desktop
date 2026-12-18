@@ -17,7 +17,7 @@ FlowBot no expone ningún servidor web; solo consume la API local de flow-mcp. N
 
 ## 2. Principios innegociables
 
-1. **La IA decide el corte semántico; el código mide los tiempos.** La IA agrupa palabras (una idea por imagen); el código mide segundos y frames, garantiza la cobertura total del audio y la sincronía. Ningún LLM suma duraciones ni escribe frames.
+1. **La IA decide el corte semántico; el código mide los tiempos.** La IA agrupa palabras (una idea por imagen) y elige el movimiento de cámara (`effect`: `none`, `zoom_in`, `zoom_out`) de cada escena; el código mide segundos y frames, deriva la fuerza del zoom de los segundos de esa imagen, evita zooms en escenas cortas o rachas del mismo movimiento y garantiza la cobertura total del audio y la sincronía. Ningún LLM suma duraciones ni escribe frames.
 2. **El vídeo es explícito.** Solo se renderiza con el botón *Obtener vídeo con audio* o `--step video`. Nunca dentro de `all` ni de otra etapa.
 3. **Entrada = audio.** No se aceptan vídeos como entrada del plan (aunque ffmpeg podría extraerlos, no es el producto).
 4. **Todo lo caro es reanudable.** Una imagen existente (`images/sXXX.png` válida) no se vuelve a generar.
@@ -30,10 +30,11 @@ FlowBot no expone ningún servidor web; solo consume la API local de flow-mcp. N
 11. **Cobertura exacta del audio.** Cada palabra pertenece a una imagen y solo a una; la suma de frames es exactamente la del audio y la última imagen absorbe el silencio final.
 12. **Flow lo maneja flow-mcp.** Python no automatiza la UI de Flow ni abre su perfil con Playwright: consulta la API local de flow-mcp (`127.0.0.1`).
 13. **Cada tanda estrena proyecto de Flow.** Flow sigue generando lo que ya aceptó aunque se cierre la app. Con un proyecto nuevo por tanda (`FLOW_MCP_FRESH_PROJECT=1`), una generación huérfana se queda en el proyecto viejo y no se descarga como imagen recién pedida. La cola de flow-mcp vive solo en memoria (`flow-mcp/src/queue.ts`); no hay archivo de cola que borrar.
-14. **Las imágenes van por el agente de Flow.** `POST /api/agent` manda el guion entero: el agente escribe y pulsa Start una vez. El toggle del agente se queda **encendido**. Con `FLOW_MCP_AGENT_SETTINGS=confirm` no se toca el aspecto; el modelo y x1 solo se tocan si se pide un modelo concreto. El flujo principal pide `Nano Banana 2.1` por defecto al empezar (`FLOW_MCP_AGENT_MODEL`, vacío = el que tenga Flow) para evitar la cuota de Nano Banana 3. El **personaje** es una imagen ya hecha que sube el usuario: no se genera ni se redibuja. Se adjunta al compositor como ingrediente `host` en todas las escenas. Las **escenas de ejemplo** (3-5) se adjuntan como `style-1…N` solo para paleta, línea, sombreado y render; nunca para copiar su sujeto, pose o fondo (`FLOW_MCP_STYLE_REFS`). Ambas se suben una vez y se reutilizan con `asset:<nombre>`. El prompt principal pide que cada imagen se llame `scene-NN` con su número global de escena; al terminar la generación, flow-mcp envía en la misma sesión un segundo prompt en inglés para renombrar las últimas imágenes generadas a `scene-NN`, espera, verifica los nombres en la rejilla y solo entonces descarga: el nombre manda (nunca se adivina por el título resumen ni por el orden de la rejilla) y, si no se puede verificar, avisa sin mezclar escenas. La descarga es **un solo ZIP** por el menú del proyecto (*More options → Download project*), descomprimido y guardado con el nombre `scene-NN` de cada escena. Si el modelo del agente agota su cuota diaria, flow-mcp pulsa la opción *Switch to … for all N* y sigue. El composer clásico exige apagar el agente, así que no se usa para imágenes. Ese comportamiento es un parche local de flow-mcp (`flow-mcp/src/flow.ts`) guardado en `docs/flow-mcp-agent-mode.patch`; al actualizar flow-mcp hay que reaplicarlo y `npm run build`. La procedencia y el procedimiento están en `docs/flow-mcp-upstream.md`.
+14. **Las imágenes van por el agente de Flow.** `POST /api/agent` manda el guion entero: el agente escribe y pulsa Start una vez. El toggle del agente se queda **encendido**. Con `FLOW_MCP_AGENT_SETTINGS=confirm` no se toca el aspecto; el modelo y x1 solo se tocan si se pide un modelo concreto. El flujo principal pide `Nano Banana 2.1` por defecto al empezar (`FLOW_MCP_AGENT_MODEL`, vacío = el que tenga Flow) para evitar la cuota de Nano Banana 3. El **personaje fijo** es opcional (`use_character` en `project.json`): si está activo es una imagen ya hecha que sube el usuario, no se genera ni se redibuja, y se adjunta al compositor como ingrediente `host` en todas las escenas. Desactivarlo conserva la imagen pero no la usa. Las **imágenes de referencia** (entre 5 y 10 por defecto, rango configurable con `FLOWBOT_MIN_REFERENCE_IMAGES` / `FLOWBOT_MAX_REFERENCE_IMAGES`; `style_images` en `project.json`) se adjuntan como `ref-1…N` y anclan estilo, paleta, iluminación y escenografía (lugares, objetos y elementos recurrentes); sin personaje fijo la historia no tiene protagonista obligatorio (`FLOW_MCP_STYLE_REFS`). Todos los prompts piden mantener una paleta de colores similar en todas las imágenes. Personaje y referencias se suben en una sola petición en lote (`/api/upload_assets`, con reintento individual si hace falta) y se reutilizan con `asset:<nombre>`. El prompt principal pide que cada imagen se llame `scene-NN` con su número global de escena; al terminar la generación, flow-mcp envía en la misma sesión un segundo prompt en inglés para renombrar las últimas imágenes generadas a `scene-NN`, espera, verifica los nombres en la rejilla y solo entonces descarga: el nombre manda (nunca se adivina por el título resumen ni por el orden de la rejilla) y, si no se puede verificar, avisa sin mezclar escenas. La descarga es **un solo ZIP** por el menú del proyecto (*More options → Download project*), descomprimido y guardado con el nombre `scene-NN` de cada escena. Si el modelo del agente agota su cuota diaria, flow-mcp pulsa la opción *Switch to … for all N* y sigue. El composer clásico exige apagar el agente, así que no se usa para imágenes. Ese comportamiento es un parche local de flow-mcp (`flow-mcp/src/flow.ts`) guardado en `docs/flow-mcp-agent-mode.patch`; al actualizar flow-mcp hay que reaplicarlo y `npm run build`. La procedencia y el procedimiento están en `docs/flow-mcp-upstream.md`.
 15. **Los bloques agrupan siempre 20 escenas.** Cada bloque empieza con la instrucción para el agente de Flow y sigue con una línea `s001: descripción` por escena. El patrón base (descripción fiel de la referencia + estilo + paleta + luz) va dentro de cada línea, no como párrafo aparte. El tamaño es 20 también en la ruta automática de Flow; el último bloque absorbe el resto. El texto en inglés dentro de la imagen está permitido con límites.
 16. **La carpeta es el proyecto.** Todo vive dentro de la carpeta del proyecto y `project.json` guarda rutas relativas. Mover o copiar la carpeta no cambia dónde se escribe: al cargarla, esa carpeta manda.
 17. **Los subtítulos salen de la transcripción.** El texto quemado se reparte con las palabras y tiempos de `transcript.json`; ningún modelo decide cortes ni escribe frames. Son opt-in, viven en `project.json` y la muestra se pinta fuera del proyecto sin tocar el vídeo ni gastar créditos.
+18. **Referencias con o sin personaje fijo.** El personaje es opcional (`use_character`); cambiar el modo invalida patrón base y prompts sin borrar la imagen del personaje. Hay entre 5 y 10 imágenes de referencia por defecto (`style_images`, copias en `styles/`; rango configurable en `config.reference_limits()`), que anclan estilo, paleta, iluminación y escenografía. El mínimo es obligatorio: no se guarda un proyecto ni se avanza con menos. Con personaje activo se usa `host` + `ref-1…N`; sin él solo `ref-1…N` y los prompts no fuerzan un protagonista. Todos los patrones base, prompts y bloques incluyen la regla de mantener una paleta de colores similar entre imágenes.
 
 ## 3. Mapa de archivos y responsabilidades
 
@@ -49,11 +50,12 @@ FlowBot no expone ningún servidor web; solo consume la API local de flow-mcp. N
 | `src/checks.py` | Diagnóstico del entorno | `config`, `llm.base` + stdlib |
 | `src/plan/models.py` | `Project`, `ZoneRule`, `Slot`, `Beat`, `Transcript`, `ImagePrompt`, `Seo` | stdlib |
 | `src/plan/timeline.py` | Reparto en frames: mide los cortes de la IA y valida cobertura; DP de respaldo | `plan/models`, `plan/rhythm`, `errors` |
-| `src/plan/beats.py` | Prompt y llamada a la IA que decide qué palabras van juntas (`beats`) | `llm.base`, `plan/models`, `errors` |
+| `src/plan/beats.py` | Prompt y llamada a la IA que decide qué palabras van juntas (`beats`) | `llm.base`, `plan/models`, `plan/channel`, `errors` |
 | `src/plan/rhythm.py` | Frases y ritmo rápido/normal/lento (heurística de respaldo) | `plan/models` |
-| `src/plan/prompts.py` | Patrón base desde la referencia, storyboard por escena, lotes de 20, prompts EN, SEO | `llm.base`, `plan/models`, `config` |
-| `src/plan/blocks.py` | Agrupar prompts en bloques de 20 con la instrucción de Flow | `plan/models`, `config` |
-| `src/plan/store.py` | Persistencia atómica, referencia y escenas de ejemplo | `plan/models`, `config`, `errors` |
+| `src/plan/prompts.py` | Patrón base desde la referencia, storyboard por escena, lotes de 20, prompts EN, SEO | `llm.base`, `plan/models`, `plan/channel`, `config` |
+| `src/plan/channel.py` | Brief de canal opcional: normaliza y lo inyecta en los sistemas de IA con precedencia de reglas | `plan/models`, `config` |
+| `src/plan/blocks.py` | Agrupar prompts en bloques de 20 con la instrucción de Flow | `plan/models`, `config`, `plan/channel` |
+| `src/plan/store.py` | Persistencia atómica, personaje opcional, referencias y brief de canal | `plan/models`, `plan/channel`, `config`, `errors` |
 | `src/speech/transcribe.py` | Transcripción en proceso aparte; CPU por defecto, GPU opt-in; alineación opcional | `media/audio`, `media/probe` |
 | `src/speech/align.py` | Alineación de palabras con WhisperX (opcional) | `whisperx` + stdlib |
 | `src/llm/base.py` | Interfaz `LLM`, fábrica, parseo JSON tolerante | `config`, `errors` |
@@ -62,12 +64,12 @@ FlowBot no expone ningún servidor web; solo consume la API local de flow-mcp. N
 | `src/media/audio.py` | Normalizar audio y decodificar PCM | ffmpeg, probe |
 | `src/media/probe.py` | Metadatos con ffprobe | `config` |
 | `src/media/ffmpeg.py` | Ejecutar ffmpeg y parsear progreso | `config`, `errors` |
-| `src/media/stills.py` | Render en una pasada con concat y audio; segmentos solo para Ken Burns | `media/ffmpeg` |
+| `src/media/stills.py` | Render en una pasada con concat, audio y zoom suave por escena (`perspective`) | `config`, `media/ffmpeg`, `errors` |
 | `src/media/subs_layout.py` | Palabras + estilo → estados de subtítulo con coordenadas y tiempos | `plan/models`, `config` |
 | `src/media/subs_render.py` | PNG por estado, lista del concat, `.srt` y fotos de muestra | `plan/models`, `media/subs_layout`, `config`, `errors` |
 | `src/export/zip.py` | ZIP con imágenes, plan, prompts, SEO, CSV | `plan/models` |
 | `src/flow/service.py` | Cliente HTTP de flow-mcp y arranque de su servicio | `config`, `errors` + stdlib |
-| `src/flow/images.py` | Preparar escenas, adjuntar la referencia, esperar y copiar las imágenes de Flow | `flow/service`, `config` |
+| `src/flow/images.py` | Preparar escenas, adjuntar las referencias, esperar y copiar las imágenes de Flow | `flow/service`, `config` |
 | `src/flow/manual.py` | Exportar bloques de prompts (modo manual) | stdlib |
 | `src/ui/window.py` | Ventana, pestañas, cola de eventos, carga de la carpeta del proyecto y caché de UI | `ui/*`, `runner`, `plan.store`, `ui.state` |
 | `src/ui/state.py` | Caché de configuración de la UI (`ui.json`) | `config` |
@@ -127,9 +129,11 @@ save(project); load(work_dir); save_transcript / load_transcript;
 # load() usa SIEMPRE work_dir como carpeta del proyecto y reancla las rutas relativas.
 image_exists(project, slot); missing_slots(project)
 save_reference(project, source, invalidate=False); clear_reference(project, invalidate=True)
+set_character_enabled(project, enabled, invalidate=True)   # conserva reference.*, invalida salidas
+set_channel_prompt(project, text, invalidate=True) -> bool  # brief por proyecto; invalida patrón, prompts y SEO
 save_style_images(project, sources) -> list[Path]; clear_style_images(project, invalidate=True)
 import_audio(project, source) -> Path   # copia el audio a input.<ext> dentro del proyecto
-# sources: 3-5 escenas de ejemplo; se copian a styles/style-NN.<ext> (máx. 5)
+# sources: entre el mínimo y el máximo de config.reference_limits() (5–10 por defecto); se copian a styles/style-NN.<ext>
 
 # src/llm/base.py
 LLM.json / LLM.text aceptan image=Path | Sequence[Path] | None (visión multi-imagen)
@@ -140,22 +144,30 @@ cache_suffix() -> str
 
 # src/plan/prompts.py
 generate(project, transcript, llm, log=None, on_progress=None, stop=None) -> tuple[str, list[ImagePrompt]]
-# str = patrón base (descripción de la referencia + estilo + paleta + luz)
+# str = patrón base (personaje opcional + referencias + estilo + paleta + luz + regla de paleta similar)
 # Reutiliza el patrón base y los prompts por huella: solo pide a la IA lo que cambió.
-# El payload lleva kind/why y 3 escenas de contexto antes y después del lote.
+# El payload lleva kind/text y 3 escenas de contexto antes y después del lote.
 regenerate_one(project, transcript, llm, slot, log=None) -> ImagePrompt
 # stop: comprueba la parada al inicio de cada lote de 20; el lote en curso termina
+
+# src/plan/channel.py
+normalise(text) -> str
+with_brief(system, project, lang="en") -> str   # inserta el brief antes de la orden JSON
+block_sentence(project) -> str                   # contexto para la cabecera de Flow
+# El brief (`Project.channel_prompt`, opcional) se añade al guion, estilo, patrón base,
+# prompts por escena, bloques y SEO. Si choca con una regla del sistema, manda la regla.
 
 # src/plan/blocks.py
 build_blocks(project) -> list[Block]
 # 20 fijo por bloque (config.BATCH_SIZE); el último bloque absorbe el resto
 
 # src/media/stills.py
-Still(image, frames, label)
-render(stills, audio, out, fps, size, on_pct, log, ken_burns=False, overlay=None)
+Still(image, frames, label, effect="none")
+render(stills, audio, out, fps, size, on_pct, log, overlay=None)
 # overlay = lista del demuxer concat con los PNG de subtítulos: se quema en la
 # misma pasada, como última rama del filter_complex.
 exact_filter(stills, size, overlay=None, fps=60.0) -> str
+zoom_amount(still, fps) -> float   # fuerza según los segundos; 0 = quieta
 
 # src/media/subs_layout.py
 resolve(style, width, height) -> Resolved
@@ -173,6 +185,7 @@ ensure_server(log=None); status(detailed=False); new_project(title)
 project_title(base) -> str
 ensure_ready(title, log=None, fresh=False); generate(project, scenes); wait(job_ids, timeout_s)
 agent(project, scenes, aspect="16:9")
+upload_reference(project, file, label="reference"); upload_references(project, files) -> dict
 cancel(job_id); login(timeout_s, log); open_login_window()
 
 # src/flow/images.py  (usa POST /api/agent; FLOW_MCP_AGENT_ONLY=0 vuelve a una por escena)
@@ -215,24 +228,27 @@ Añadir un tipo de evento exige: emitirlo en `src/runner.py`, manejarlo en `src/
 | Cambiar el título del vídeo como contexto | pestaña 1 + `src/plan/prompts.py` (`_batch_payload`, `PROMPTS_SYSTEM`, `_fingerprint`, `generate_seo`) |
 | Tocar el reparto en frames o la validación de cobertura | `src/plan/timeline.py` (`from_beats`, `plan_timeline`) |
 | Cambiar el ritmo de respaldo | `src/plan/rhythm.py` |
-| Cambiar cómo se usa la imagen de referencia en la IA | `src/plan/prompts.py` + `src/llm/openai_compatible.py` |
-| Cambiar el patrón base (descripción de la referencia, estilo, paleta) | `src/plan/prompts.py` (`BASE_PATTERN_SYSTEM`, `generate_base_prompt`) |
-| Cambiar reglas de los prompts | `src/plan/prompts.py` (`PROMPTS_SYSTEM`) |
+| Cambiar cómo se usan el personaje y las referencias en la IA | `src/plan/prompts.py` + `src/llm/openai_compatible.py` |
+| Cambiar el patrón base (personaje opcional, referencias, estilo, paleta) | `src/plan/prompts.py` (`BASE_PATTERN_SYSTEM`, `REFERENCES_ONLY_SYSTEM`, `generate_base_prompt`) |
+| Cambiar cómo el prompt del canal se inyecta en guion, prompts, bloques y SEO | `src/plan/channel.py` + llamadas en `beats.py`, `prompts.py` y `blocks.py` |
+| Cambiar reglas de los prompts | `src/plan/prompts.py` (`PROMPTS_SYSTEM`, `PROMPTS_NO_CHARACTER_SYSTEM`, `PALETTE_RULE`) |
 | Editar un prompt a mano o regenerar una escena | pestaña 4 (`Por escena`) + `src/runner.py` (`regenerate_prompt`) |
 | Cambiar el formato de los bloques (20 escenas, `s001: …`, instrucción de Flow) | `src/plan/blocks.py` |
 | Cambiar el tamaño de lote (hoy 20 fijo) | `src/config.py` (`BATCH_SIZE`); la UI lo muestra en solo lectura |
 | Cambiar el proveedor, base URL o modelo por defecto | `.env` o `src/config.py` (`LLM_BASE_URL`, `LLM_MODEL`) |
 | Cambiar resolución, fps, CRF | `src/config.py` |
 | Cambiar el render o los filtros | `src/media/stills.py` |
+| Cambiar la fuerza del zoom o el mínimo de segundos | `src/config.py` (`ZOOM_RATE`, `ZOOM_MIN`, `ZOOM_MAX`, `ZOOM_MIN_SECONDS`) + `src/media/stills.py` (`zoom_amount`) |
+| Cambiar qué escenas llevan zoom in/out | `src/plan/beats.py` (`BEATS_SYSTEM`) + `src/plan/timeline.py` (`_local_effect`) |
 | Cambiar los tipos de subtítulo o su reparto | `src/media/subs_layout.py` |
 | Cambiar el aspecto de los subtítulos (presets, colores, pop) | `src/config.py` (`SUBTITLE_PRESETS`) + `src/media/subs_render.py` |
 | Cambiar la muestra de subtítulos | `src/media/subs_render.py` (`preview`) + `src/ui/pages/output.py` |
 | Exportar `.srt` | `src/media/subs_render.py` (`write_srt`) |
 | Cambiar el resume de imágenes | `src/plan/store.py` |
 | Cambiar la ventana o añadir un paso | `src/ui/pages/` + `src/runner.py` |
-| Cambiar las referencias del proyecto | `src/ui/pages/reference.py` + `src/plan/store.py` (`save_reference`, `save_style_images`, `clear_*`) |
-| Cambiar o añadir escenas de ejemplo | pestaña 2 + `src/plan/store.py` (`save_style_images`) |
-| Cambiar cómo se leen las imágenes en el patrón base | `src/plan/prompts.py` (`BASE_PATTERN_SYSTEM`, `_json_with_images`) |
+| Cambiar las referencias del proyecto | `src/ui/pages/reference.py` + `src/plan/store.py` (`save_reference`, `set_character_enabled`, `save_style_images`, `clear_*`) |
+| Cambiar o añadir imágenes de referencia | pestaña 2 + `src/plan/store.py` (`save_style_images`, rango de `config.reference_limits()`, 5–10 por defecto) |
+| Cambiar cómo se leen las imágenes en el patrón base | `src/plan/prompts.py` (`BASE_PATTERN_SYSTEM`, `REFERENCES_ONLY_SYSTEM`, `_json_with_images`) |
 | Cambiar la alineación de palabras | `src/speech/align.py` |
 | Añadir un campo que se recuerde | `snapshot()` / `restore()` de la página + defaults de `src/ui/state.py` |
 | Cambiar cómo se abre o se descarta un proyecto | `src/ui/pages/input.py` (`_on_folder_commit`) + `src/ui/window.py` (`clear_project`, `_load_project`) |
@@ -244,7 +260,7 @@ Añadir un tipo de evento exige: emitirlo en `src/runner.py`, manejarlo en `src/
 - Tipos en todas las firmas públicas. `dataclass` para datos; nada de dicts sueltos cruzando módulos.
 - Nombres de código en inglés; **interfaz y mensajes de error en español**.
 - **Los prompts de imagen siempre en inglés**, aunque el audio esté en español.
-- **Los prompts de escena son storyboard**: el texto del slot es un fragmento; usan la historia completa y describen al personaje actuando, reaccionando o hablando a cámara, no la línea literal.
+- **Los prompts de escena son storyboard**: el texto del slot es un fragmento; usan la historia completa y describen la escena (con personaje fijo actuando o sin protagonista obligatorio según `use_character`), no la línea literal. Todos piden mantener una paleta de colores similar entre imágenes.
 - **Los bloques de prompt** usan `s001: descripción` y llevan al inicio la instrucción para Flow; el patrón base de la referencia se repite dentro de cada línea. Siempre **20 escenas por bloque**, también en la ruta automática; el último bloque absorbe el resto.
 - **El texto en inglés dentro de la imagen está permitido** (carteles, pantallas, etiquetas): 1–5 palabras, bien escrito y legible. Nunca captions, logos, marcas, watermarks, UI ni texto basura.
 - La configuración de IA se resuelve en este orden: `.env` → `settings.json` → `src/config.py`. `config.load_env()` se llama en `app.py` y en el CLI de `runner.py`.
@@ -320,15 +336,14 @@ escribe en la UI; no es una credencial de Google y no hay gestor de contraseñas
 └─ <proyecto>\scene-NN.ext   descargas de flow-mcp
 
 <carpeta del proyecto>\
-├─ project.json              plan, frases, ritmo, prompts, SEO y ajustes
+├─ project.json              plan, frases, ritmo, prompts, SEO, prompt del canal y ajustes
 ├─ input.mp3 …               copia del audio original (nueva)
 ├─ transcript.json           palabras con timestamps (caché)
 ├─ audio.wav                 audio normalizado 16 kHz mono
-├─ reference.png …           copia de la imagen del personaje (opcional)
-├─ styles\style-01.png …     3-5 escenas de ejemplo del estilo (opcional)
+├─ reference.png …           copia de la imagen del personaje (opcional, activa con use_character)
+├─ styles\style-01.png …     entre 5 y 10 imágenes de referencia (estilo y escenografía)
 ├─ images\s001.png …         una imagen por slot (nombre = id del slot)
 ├─ prompts_bloque_01.txt …    solo en modo manual (instrucción de Flow + 20 escenas)
-├─ segments\ (temporal)      solo con Ken Burns; se borra al terminar
 ├─ video.mp4                 render explícito
 ├─ video.srt                 solo si pides el .srt; se incluye en el ZIP
 ├─ images.zip                imágenes + plan + prompts + SEO + CSV
@@ -358,10 +373,14 @@ Las fotos de muestra de subtítulos **no** viven en el proyecto: se escriben en
 11. ¿Actualicé este AGENTS.md si cambió estructura, contrato o regla?
 12. ¿El patrón base de la referencia va dentro de cada prompt y cada bloque lleva la instrucción de Flow?
 13. ¿El lote es 20 fijo y el último bloque absorbe el resto?
-14. ¿El personaje se usa como imagen ya hecha (sin generarlo) y las escenas de ejemplo solo como ancla de estilo, nunca de sujeto ni composición?
+14. ¿El personaje es opcional, se usa como imagen ya hecha (sin generarlo) y las referencias anclan estilo, paleta y escenografía sin forzar un protagonista cuando el modo está desactivado?
 15. ¿La carpeta sigue siendo el proyecto y `project.json` no guarda rutas absolutas?
 16. ¿El commit sigue Conventional Commits (§13)?
 17. ¿Los subtítulos se reparten con `transcript.json`, siguen siendo opt-in en `project.json` y la muestra se escribe fuera del proyecto?
+18. ¿El modo sin personaje conserva entre 5 y 10 referencias (rango configurable, sin números fijos), invalida las salidas al alternar y evita mencionar «host character» en prompts y bloques?
+19. ¿Todos los patrones base, prompts y bloques piden mantener una paleta de colores similar entre imágenes?
+20. ¿La IA elige `effect` por escena, el zoom se calcula con los segundos de esa imagen y sigue funcionando en la misma pasada que los subtítulos?
+21. ¿El prompt del canal es opcional por proyecto, se guarda en `project.json`, se aplica al guion, patrón base, prompts, bloques y SEO sin pisar las reglas del sistema y nunca se mete literal en los prompts de imagen?
 
 ## 13. Commits (Conventional Commits, in English)
 

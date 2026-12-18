@@ -82,6 +82,7 @@ export class RemoteCore implements Core {
   agent = (a: unknown) => call("agent", stageFiles(a));
   agent_settings = (a: unknown) => call("agent_settings", a);
   upload_asset = (a: unknown) => call("upload_asset", stageFiles(a));
+  upload_assets = (a: unknown) => call("upload_assets", stageFiles(a));
   project_download = (a: unknown) => call("project_download", a);
   outputs = () => call("outputs", {});
   // Captions, like narration, run here: they never touch the Flow Chrome.

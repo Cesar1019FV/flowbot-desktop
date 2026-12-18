@@ -1,10 +1,14 @@
 """Monta el vídeo con los frames exactos del plan y el audio del proyecto.
 
-Ruta rápida (la normal): una sola pasada de ffmpeg con el filtro `concat`.
-Cada imagen entra en bucle y se recorta con `trim=end_frame=N`, de modo que
-aporta exactamente sus frames del plan (sin redondeos de duración decimal).
-El audio entra en la misma pasada. La ruta por segmentos queda para Ken Burns,
-que necesita zoompan por imagen.
+Ruta única: una sola pasada de ffmpeg con el filtro `concat`. Cada imagen entra
+en bucle y se recorta con `trim=end_frame=N`, de modo que aporta exactamente sus
+frames del plan (sin redondeos de duración decimal). El audio y los subtítulos
+entran en la misma pasada.
+
+Si el guion pidió movimiento, la imagen lleva un zoom lento con `perspective`
+evaluado por frame: interpola de forma subpíxel y no necesita sobremuestrear la
+imagen como `zoompan`. La fuerza del zoom se calcula con los segundos de cada
+escena (`config.ZOOM_*`), así una imagen corta no se mueve a toda velocidad.
 """
 
 from __future__ import annotations
@@ -14,11 +18,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
+import config
 from errors import MediaFailed
 from media import ffmpeg
 
 Pct = Callable[[float], None]
 Log = Callable[[str], None]
+MOTIONS = ("zoom_in", "zoom_out")
 
 
 @dataclass
@@ -26,39 +32,59 @@ class Still:
     image: Path
     frames: int
     label: str = ""
+    effect: str = "none"
 
 
-def segment_args(
-    still: Still,
-    out: Path,
-    fps: float,
-    size: tuple[int, int],
-    ken_burns: bool = False,
-) -> list[str]:
-    width, height = size
-    if ken_burns:
-        video_filter = (
-            f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
-            f"crop={width * 2}:{height * 2},"
-            f"zoompan=z='min(zoom+0.0008,1.12)':d={still.frames}"
-            f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps:g}"
-        )
+def zoom_amount(still: Still, fps: float) -> float:
+    """Fuerza del zoom según los segundos de la imagen; 0 = imagen quieta.
+
+    La velocidad es constante por segundo, con un mínimo para que se note y un
+    máximo para que una escena larga no termine mareando.
+    """
+    if still.effect not in MOTIONS or still.frames <= 1 or fps <= 0:
+        return 0.0
+    seconds = still.frames / fps
+    if seconds < config.ZOOM_MIN_SECONDS:
+        return 0.0
+    return max(
+        config.ZOOM_MIN,
+        min(config.ZOOM_MAX, seconds * config.ZOOM_RATE),
+    )
+
+
+def _zoom_filter(still: Still, fps: float) -> str:
+    """Filtro `perspective` centrado que acerca o aleja según el efecto."""
+    amount = zoom_amount(still, fps)
+    if amount <= 0:
+        return ""
+    last = still.frames - 1
+    if still.effect == "zoom_out":
+        zoom = f"({1.0 + amount:.4f}-{amount:.4f}*in/{last})"
     else:
-        video_filter = (
-            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},setsar=1"
-        )
-    return [
-        "-loop", "1",
-        "-framerate", f"{fps:g}",
-        "-i", str(still.image),
-        "-frames:v", str(still.frames),
-        "-vf", video_filter,
-        "-r", f"{fps:g}",
-        *ffmpeg.VIDEO_ARGS,
-        "-an",
-        str(out),
-    ]
+        zoom = f"(1+{amount:.4f}*in/{last})"
+    return (
+        "perspective="
+        f"x0='W/2-W/(2*{zoom})':y0='H/2-H/(2*{zoom})':"
+        f"x1='W/2+W/(2*{zoom})':y1='H/2-H/(2*{zoom})':"
+        f"x2='W/2-W/(2*{zoom})':y2='H/2+H/(2*{zoom})':"
+        f"x3='W/2+W/(2*{zoom})':y3='H/2+H/(2*{zoom})':"
+        "interpolation=cubic:sense=source:eval=frame"
+    )
+
+
+def _still_chain(index: int, still: Still, size: tuple[int, int], fps: float) -> str:
+    width, height = size
+    chain = (
+        f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},setsar=1"
+    )
+    motion = _zoom_filter(still, fps)
+    if motion:
+        chain += f",{motion}"
+    return (
+        f"{chain},trim=end_frame={still.frames},"
+        f"setpts=PTS-STARTPTS[v{index}]"
+    )
 
 
 def exact_filter(
@@ -80,11 +106,7 @@ def exact_filter(
     for index, still in enumerate(stills):
         if still.frames <= 0:
             raise MediaFailed(f"la imagen {Path(still.image).name} no tiene frames")
-        chains.append(
-            f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},setsar=1,"
-            f"trim=end_frame={still.frames},setpts=PTS-STARTPTS[v{index}]"
-        )
+        chains.append(_still_chain(index, still, size, fps))
         labels.append(f"[v{index}]")
 
     if len(stills) == 1:
@@ -176,9 +198,11 @@ def _render_exact(
     total_seconds = total_frames / fps
     index = len(stills) if overlay is not None else None
     filters.write_text(exact_filter(stills, size, index, fps), encoding="utf-8")
+    moving = sum(1 for still in stills if zoom_amount(still, fps) > 0)
     log(
         f"Render exacto en una pasada: {len(stills)} imágenes · "
         f"{total_frames} frames · {total_seconds:.2f} s"
+        + (f" · {moving} con zoom" if moving else "")
         + (" · subtítulos quemados" if overlay is not None else "")
     )
     try:
@@ -197,66 +221,6 @@ def _render_exact(
     return out
 
 
-def _render_segments(
-    stills: Sequence[Still],
-    audio: Path,
-    out: Path,
-    fps: float,
-    size: tuple[int, int],
-    on_pct: Pct | None,
-    log: Log,
-    ken_burns: bool,
-) -> Path:
-    """Camino por segmentos; solo se usa con Ken Burns."""
-    work = out.parent / "segments"
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True, exist_ok=True)
-
-    segments: list[Path] = []
-    try:
-        for position, still in enumerate(stills, start=1):
-            if not Path(still.image).exists():
-                raise MediaFailed(f"falta la imagen {Path(still.image).name}")
-            target = work / f"{position:05d}.mp4"
-            label = still.label or Path(still.image).name
-            log(f"Render {position}/{len(stills)} · {label}")
-            ffmpeg.run(segment_args(still, target, fps, size, ken_burns))
-            segments.append(target)
-            if on_pct:
-                on_pct(position / len(stills) * 90)
-
-        listing = work / "list.txt"
-        listing.write_text(
-            "".join(f"file '{segment.as_posix()}'\n" for segment in segments),
-            encoding="utf-8",
-        )
-        joined = work / "joined.mp4"
-        ffmpeg.run(["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(joined)])
-        if on_pct:
-            on_pct(95)
-
-        log("Añadiendo el audio…")
-        ffmpeg.run(
-            [
-                "-i", str(joined),
-                "-i", str(audio),
-                "-map", "0:v:0",
-                "-map", "1:a:0",
-                "-c:v", "copy",
-                *ffmpeg.AUDIO_ARGS,
-                "-b:a", "192k",
-                "-shortest",
-                "-movflags", "+faststart",
-                str(out),
-            ]
-        )
-        if on_pct:
-            on_pct(100)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    return out
-
-
 def render(
     stills: Sequence[Still],
     audio: Path,
@@ -265,7 +229,6 @@ def render(
     size: tuple[int, int],
     on_pct: Pct | None = None,
     log: Log | None = None,
-    ken_burns: bool = False,
     overlay: Path | None = None,
 ) -> Path:
     if not stills:
@@ -285,21 +248,11 @@ def render(
         overlay = Path(overlay)
         if not overlay.exists():
             raise MediaFailed("falta la lista de subtítulos para quemar")
-        if ken_burns:
-            raise MediaFailed(
-                "los subtítulos no se pueden quemar junto a Ken Burns; usa uno de los dos"
-            )
 
-    # Limpia restos de renders anteriores.
+    # Limpia restos de los renders antiguos por segmentos.
     shutil.rmtree(out.parent / "segments", ignore_errors=True)
 
-    if ken_burns:
-        result = _render_segments(stills, audio, out, fps, size, on_pct, log, True)
-    else:
-        result = _render_exact(
-            stills, audio, out, fps, size, on_pct, log, overlay
-        )
-
+    result = _render_exact(stills, audio, out, fps, size, on_pct, log, overlay)
     if not result.exists() or result.stat().st_size == 0:
         raise MediaFailed("el vídeo final no se ha creado")
     return result

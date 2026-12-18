@@ -1,4 +1,4 @@
-"""Paso 2: personaje y escenas de ejemplo que anclan el estilo."""
+"""Paso 2: personaje opcional e imágenes de referencia (estilo y escenografía)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import config
 import runner
 from errors import AppError
 from plan import store
-from plan.models import MAX_STYLE_IMAGES, Project
+from plan.models import Project
 from ui.widgets import PathRow
 
 
@@ -19,26 +19,40 @@ class ReferencePage(ttk.Frame):
         super().__init__(master, padding=16, style="Page.TFrame")
         self.window = window
         self._buttons: list[ttk.Button] = []
+        self._character_buttons: list[ttk.Button] = []
         self._style_items: list[str] = []
         self._syncing = False
+        self._busy = False
+        self.use_character_var = tk.BooleanVar(value=True)
         self._build()
         self.row.var.trace_add("write", self._on_change)
+        self.use_character_var.trace_add("write", self._on_character_var_change)
 
     # ------------------------------------------------------------- layout
     def _build(self) -> None:
+        minimum, maximum = config.reference_limits()
         ttk.Label(self, text="2 · Referencia", style="Title.TLabel").pack(anchor="w")
         ttk.Label(
             self,
             text=(
-                "Dos anclas visuales: una imagen del personaje y 3-5 escenas de ejemplo "
-                "del estilo que quieres. La IA las analiza juntas para escribir el patrón "
-                "base y las imágenes de Flow las usan como referencia. Se copian solas a "
-                "la carpeta del proyecto."
+                "Anclas visuales: puedes usar un personaje fijo y entre "
+                f"{minimum} y {maximum} imágenes de referencia (estilo, paleta, "
+                "escenografía, lugares, objetos o elementos recurrentes). La IA las "
+                "analiza juntas para escribir el patrón base y las imágenes de Flow "
+                "las usan como referencia. Se copian solas a la carpeta del proyecto."
             ),
             style="Subtitle.TLabel",
             wraplength=900,
             justify="left",
-        ).pack(anchor="w", pady=(2, 12))
+        ).pack(anchor="w", pady=(2, 10))
+
+        self.character_toggle = ttk.Checkbutton(
+            self,
+            text="Usar personaje fijo",
+            variable=self.use_character_var,
+            command=self._on_character_toggle,
+        )
+        self.character_toggle.pack(anchor="w", pady=(0, 10))
 
         self._build_character()
         self._build_styles()
@@ -49,24 +63,30 @@ class ReferencePage(ttk.Frame):
         ttk.Label(
             self,
             text=(
-                "Es opcional, pero recomendable: con personaje y ejemplos el estilo es "
-                "mucho más preciso. Cambiar cualquiera de las dos cosas borra el patrón "
-                "base y los prompts generados. Usa «Probar visión» para comprobar que el "
+                f"Necesitas entre {minimum} y {maximum} imágenes de referencia: con "
+                "referencias el estilo es mucho más preciso. Sin personaje fijo la "
+                "historia se apoya en la escenografía y las imágenes de referencia. "
+                "Cambiar el modo o cualquiera de las imágenes borra el patrón base y "
+                "los prompts generados. Usa «Probar visión» para comprobar que el "
                 "modelo las ve antes de gastar tiempo."
             ),
             style="Muted.TLabel",
             wraplength=880,
             justify="left",
         ).pack(anchor="w", pady=(8, 0))
+        self._apply_character_state()
 
     def _build_character(self) -> None:
         card = ttk.LabelFrame(self, text="Personaje", padding=12)
         card.pack(fill="x")
-        ttk.Label(
+        self.character_hint = ttk.Label(
             card,
             text="Una sola imagen ya hecha. Es la identidad; la app no la regenera.",
             style="Muted.TLabel",
-        ).pack(anchor="w")
+            wraplength=860,
+            justify="left",
+        )
+        self.character_hint.pack(anchor="w")
 
         types = " ".join(f"*{suffix}" for suffix in config.IMAGE_SUFFIXES)
         self.row = PathRow(
@@ -85,27 +105,26 @@ class ReferencePage(ttk.Frame):
         clear = ttk.Button(bar, text="Quitar", style="Ghost.TButton", command=self._clear)
         clear.pack(side="left")
         self._buttons.extend([test, clear])
+        self._character_buttons.extend([test, clear])
 
     def _build_styles(self) -> None:
-        card = ttk.LabelFrame(self, text="Escenas de ejemplo", padding=12)
+        minimum, maximum = config.reference_limits()
+        card = ttk.LabelFrame(self, text="Imágenes de referencia", padding=12)
         card.pack(fill="x", pady=(10, 0))
-        ttk.Label(
+        self.references_hint = ttk.Label(
             card,
-            text=(
-                "3 a 5 imágenes del mismo estilo, paleta y nivel de detalle. Sin texto, "
-                "logos ni personajes que no quieras que aparezcan: el modelo copia la "
-                "estética, no el contenido."
-            ),
+            text="",
             style="Muted.TLabel",
             wraplength=860,
             justify="left",
-        ).pack(anchor="w")
+        )
+        self.references_hint.pack(anchor="w")
 
         body = ttk.Frame(card)
         body.pack(fill="x", pady=(8, 0))
         self.style_list = tk.Listbox(
             body,
-            height=5,
+            height=6,
             selectmode="extended",
             activestyle="none",
             exportselection=False,
@@ -130,19 +149,79 @@ class ReferencePage(ttk.Frame):
         )
         remove_all.pack(side="left")
         self._buttons.extend([add, remove, remove_all])
-        self.style_counter = ttk.Label(bar, text="0/5", style="Muted.TLabel")
+        self.style_counter = ttk.Label(
+            bar,
+            text=f"0/{maximum} · mín. {minimum}",
+            style="Muted.TLabel",
+        )
         self.style_counter.pack(side="right")
 
     # ------------------------------------------------------------ acciones
+    def use_character(self) -> bool:
+        return bool(self.use_character_var.get())
+
     def selected(self) -> str:
+        if not self.use_character():
+            return ""
         return self.row.get()
 
     def style_paths(self) -> list[str]:
         return list(self._style_items)
 
+    def _on_character_var_change(self, *_args) -> None:
+        if self._syncing:
+            return
+        self._apply_character_state()
+        self._refresh_status()
+
+    def _on_character_toggle(self) -> None:
+        """Guarda el modo en el proyecto al pulsar el interruptor."""
+        if self._syncing:
+            return
+        desired = bool(self.use_character_var.get())
+        project = self.window.project
+        if not project or project.use_character == desired:
+            self._apply_character_state()
+            self._refresh_status()
+            return
+
+        had_outputs = bool(
+            project.base_pattern or project.prompts or project.base_prompt
+        )
+        try:
+            store.set_character_enabled(project, desired, invalidate=True)
+        except AppError as exc:
+            messagebox.showerror("No se pudo cambiar el modo", exc.user_message)
+            self._set_character(project.use_character)
+            self._apply_character_state()
+            return
+        except Exception as exc:  # noqa: BLE001 - guardar puede fallar por permisos
+            messagebox.showerror("No se pudo cambiar el modo", str(exc))
+            self._set_character(project.use_character)
+            self._apply_character_state()
+            return
+
+        if had_outputs:
+            if desired:
+                self.window.log.append(
+                    "Personaje fijo activado: se borraron el patrón base y los prompts."
+                )
+            else:
+                self.window.log.append(
+                    "Personaje fijo desactivado: se borraron el patrón base y los "
+                    "prompts. La imagen del personaje se conserva para cuando lo "
+                    "vuelvas a activar."
+                )
+            self._warn_images()
+        self._apply_character_state()
+        self.window.reload()
+
     def _on_change(self, *_args) -> None:
         """Guarda sola la referencia cada vez que cambia la ruta."""
         if self._syncing:
+            return
+        if not self.use_character():
+            self._refresh_status()
             return
         path = self.row.get()
         project = self.window.project
@@ -188,10 +267,11 @@ class ReferencePage(ttk.Frame):
         self.window.reload()
 
     def _add_styles(self) -> None:
+        minimum, maximum = config.reference_limits()
         types = " ".join(f"*{suffix}" for suffix in config.IMAGE_SUFFIXES)
         chosen = filedialog.askopenfilenames(
             parent=self,
-            title="Escenas de ejemplo",
+            title="Imágenes de referencia",
             filetypes=[("Imágenes", types), ("Todos", "*.*")],
         )
         if not chosen:
@@ -211,16 +291,23 @@ class ReferencePage(ttk.Frame):
             if text not in items:
                 items.append(text)
 
-        if len(items) > MAX_STYLE_IMAGES:
+        if len(items) > maximum:
             messagebox.showwarning(
                 "Demasiadas imágenes",
-                f"Como máximo se usan {MAX_STYLE_IMAGES} escenas de ejemplo; "
+                f"Como máximo se usan {maximum} imágenes de referencia; "
                 "se conservan las primeras.",
                 parent=self,
             )
-            items = items[:MAX_STYLE_IMAGES]
+            items = items[:maximum]
 
         self._set_styles(items)
+        if len(items) < minimum:
+            self.window.log.append(
+                f"Imágenes de referencia: {len(items)} de mínimo {minimum}; "
+                f"añade {minimum - len(items)} más para guardarlas."
+            )
+            self._refresh_status()
+            return
         self._save_styles()
 
     def _remove_styles(self) -> None:
@@ -231,25 +318,39 @@ class ReferencePage(ttk.Frame):
                 "Selecciona una o varias imágenes de la lista y vuelve a pulsar Quitar.",
             )
             return
+        minimum, maximum = config.reference_limits()
         items = list(self._style_items)
         for index in selection:
             if 0 <= index < len(items):
                 items.pop(index)
+        if len(items) < minimum and len(self._style_items) >= minimum:
+            messagebox.showwarning(
+                "Mínimo de imágenes",
+                f"Debes conservar entre {minimum} y {maximum} imágenes de referencia; "
+                f"no puedes bajar de {minimum}.",
+                parent=self,
+            )
+            return
         self._set_styles(items)
         self._save_styles()
-        self.window.log.append(f"Escenas de ejemplo: quedan {len(items)}.")
+        if len(items) >= minimum:
+            self.window.log.append(f"Imágenes de referencia: quedan {len(items)}.")
+        else:
+            self.window.log.append(
+                f"Imágenes de referencia: {len(items)} de mínimo {minimum}."
+            )
 
     def _clear_styles(self) -> None:
         if not self._style_items:
             return
-        if not messagebox.askyesno(
-            "Quitar todas",
-            f"¿Quitar las {len(self._style_items)} imágenes de ejemplo de este proyecto?",
-        ):
-            return
-        self._set_styles([])
-        self._save_styles()
-        self.window.log.append("Escenas de ejemplo: se quitaron todas.")
+        minimum, maximum = config.reference_limits()
+        messagebox.showwarning(
+            "Mínimo de imágenes",
+            f"No se pueden quitar todas: debes conservar entre {minimum} y {maximum} "
+            "imágenes de referencia. Selecciona las que sobren y usa «Quitar "
+            "seleccionadas».",
+            parent=self,
+        )
 
     def _save_styles(self) -> None:
         project = self.window.project
@@ -257,9 +358,22 @@ class ReferencePage(ttk.Frame):
             self._refresh_status()
             return
 
+        minimum, maximum = config.reference_limits()
         wanted = [Path(path) for path in self._style_items]
         current = [Path(path) for path in project.style_images]
         if [str(path) for path in current] == [str(path) for path in wanted]:
+            self._refresh_status()
+            return
+        if len(wanted) > maximum or (len(wanted) < minimum and current):
+            messagebox.showwarning(
+                "Número de imágenes",
+                f"Debes conservar entre {minimum} y {maximum} imágenes de referencia; "
+                f"llevas {len(wanted)}.",
+                parent=self,
+            )
+            self.refresh()
+            return
+        if len(wanted) < minimum:
             self._refresh_status()
             return
 
@@ -267,22 +381,23 @@ class ReferencePage(ttk.Frame):
         try:
             store.save_style_images(project, wanted)
         except AppError as exc:
-            messagebox.showerror("No se pudieron guardar los ejemplos", exc.user_message)
+            messagebox.showerror("No se pudieron guardar las referencias", exc.user_message)
             self.refresh()
             return
         except Exception as exc:  # noqa: BLE001 - copiar puede fallar por permisos
-            messagebox.showerror("No se pudieron guardar los ejemplos", str(exc))
+            messagebox.showerror("No se pudieron guardar las referencias", str(exc))
             self.refresh()
             return
         if had_outputs:
             if wanted:
                 self.window.log.append(
-                    "Escenas de ejemplo actualizadas: se borraron el patrón base y los prompts."
+                    "Imágenes de referencia actualizadas: se borraron el patrón "
+                    "base y los prompts."
                 )
             else:
                 self.window.log.append(
-                    "Se quitaron todas las escenas de ejemplo: se borraron el patrón "
-                    "base y los prompts."
+                    "Se quitaron todas las imágenes de referencia: se borraron el "
+                    "patrón base y los prompts."
                 )
             self._warn_images()
         self.window.reload()
@@ -305,7 +420,8 @@ class ReferencePage(ttk.Frame):
         sources = self._vision_sources()
         if not sources:
             messagebox.showwarning(
-                "Sin imágenes", "Elige primero el personaje o alguna escena de ejemplo."
+                "Sin imágenes",
+                "Elige primero un personaje o alguna imagen de referencia.",
             )
             return
         self.window.images_page.persist_settings()
@@ -313,9 +429,10 @@ class ReferencePage(ttk.Frame):
 
     def _vision_sources(self) -> list[str]:
         sources: list[str] = []
-        host = self.row.get().strip()
-        if host and Path(host).expanduser().is_file():
-            sources.append(host)
+        if self.use_character():
+            host = self.row.get().strip()
+            if host and Path(host).expanduser().is_file():
+                sources.append(host)
         for path in self._style_items:
             if Path(path).expanduser().is_file():
                 sources.append(path)
@@ -356,25 +473,32 @@ class ReferencePage(ttk.Frame):
         return {}
 
     def restore(self, data: dict) -> None:
-        # Las referencias viven en cada proyecto; no se cachean en ui.json.
+        # Las referencias y el modo viven en cada proyecto; no se cachean en ui.json.
         pass
 
     def apply_project(self, project: Project) -> None:
+        self._set_character(project.use_character)
         self._set_row(str(project.reference_image or ""))
         self._set_styles([str(path) for path in project.style_images])
+        self._apply_character_state()
         self._refresh_status()
 
     # ------------------------------------------------------------- estado
     def set_busy(self, busy: bool) -> None:
+        self._busy = bool(busy)
         state = "disabled" if busy else "normal"
         for button in self._buttons:
             button.configure(state=state)
+        self.character_toggle.configure(state=state)
         self.row.set_enabled(not busy)
         self.style_list.configure(state="disabled" if busy else "normal")
+        self._apply_character_state()
 
     def refresh(self) -> None:
         project = self.window.project
         if project:
+            if self.use_character() != project.use_character:
+                self._set_character(project.use_character)
             expected = str(project.reference_image or "")
             if self.row.get() != expected:
                 self._set_row(expected)
@@ -382,8 +506,10 @@ class ReferencePage(ttk.Frame):
             if self._style_items != styles:
                 self._set_styles(styles)
         else:
+            self._set_character(True)
             self._set_row("")
             self._set_styles([])
+        self._apply_character_state()
         self._refresh_status()
 
     def _set_row(self, value: str) -> None:
@@ -393,18 +519,86 @@ class ReferencePage(ttk.Frame):
         finally:
             self._syncing = False
 
+    def _set_character(self, value: bool) -> None:
+        self._syncing = True
+        try:
+            self.use_character_var.set(bool(value))
+        finally:
+            self._syncing = False
+
     def _set_styles(self, paths: list[str]) -> None:
-        self._style_items = list(paths)[:MAX_STYLE_IMAGES]
+        minimum, maximum = config.reference_limits()
+        self._style_items = list(paths)[:maximum]
         self.style_list.delete(0, "end")
         for path in self._style_items:
             self.style_list.insert("end", Path(path).name)
-        self.style_counter.configure(text=f"{len(self._style_items)}/{MAX_STYLE_IMAGES}")
+        self.style_counter.configure(
+            text=f"{len(self._style_items)}/{maximum} · mín. {minimum}"
+        )
+
+    def _apply_character_state(self) -> None:
+        minimum, maximum = config.reference_limits()
+        active = self.use_character() and not self._busy
+        self.row.set_enabled(active)
+        for button in self._character_buttons:
+            button.configure(state="normal" if active else "disabled")
+        if self.use_character():
+            self.character_hint.configure(
+                text="Una sola imagen ya hecha. Es la identidad; la app no la regenera."
+            )
+            self.references_hint.configure(
+                text=(
+                    f"Entre {minimum} y {maximum} imágenes de apoyo del mismo estilo, "
+                    "paleta y nivel de detalle: escenografía, lugares, objetos o "
+                    "elementos recurrentes. El personaje se usa como ancla fija y se "
+                    "mantiene en todas las escenas."
+                )
+            )
+        else:
+            self.character_hint.configure(
+                text=(
+                    "Personaje fijo desactivado: la imagen se conserva en el proyecto "
+                    "pero no se usará ni se enviará a Flow."
+                )
+            )
+            self.references_hint.configure(
+                text=(
+                    f"Entre {minimum} y {maximum} imágenes de referencia para estilo, "
+                    "paleta, iluminación, escenografía, lugares, objetos y elementos "
+                    "recurrentes. No hay un protagonista fijo: los personajes "
+                    "aparecen solo cuando la historia los pide."
+                )
+            )
 
     def _refresh_status(self) -> None:
         host = self.row.get()
-        styles = len(self._style_items)
-        if not host and not styles:
-            self.status.configure(text="Sin referencias. Es opcional.")
+        refs = len(self._style_items)
+        minimum, maximum = config.reference_limits()
+        missing = (
+            f" · faltan {minimum - refs} para el mínimo ({minimum})"
+            if refs < minimum
+            else ""
+        )
+        if not self.use_character():
+            if not refs:
+                self.status.configure(
+                    text=(
+                        "Personaje fijo desactivado · Sin imágenes de referencia"
+                        f"{missing}."
+                    )
+                )
+            else:
+                self.status.configure(
+                    text=(
+                        "Personaje fijo desactivado · "
+                        f"Referencias: {refs}/{maximum}{missing}"
+                    )
+                )
+            return
+        if not host and not refs:
+            self.status.configure(
+                text=f"Sin referencias: necesitas entre {minimum} y {maximum}."
+            )
             return
         if host and not Path(host).expanduser().is_file():
             self.status.configure(text="La ruta del personaje ya no existe: elige otra.")
@@ -414,5 +608,8 @@ class ReferencePage(ttk.Frame):
             return
         host_text = Path(host).name if host else "sin personaje"
         self.status.configure(
-            text=f"Personaje: {host_text} · Escenas de ejemplo: {styles}/{MAX_STYLE_IMAGES}"
+            text=(
+                f"Personaje: {host_text} · "
+                f"Referencias: {refs}/{maximum}{missing}"
+            )
         )

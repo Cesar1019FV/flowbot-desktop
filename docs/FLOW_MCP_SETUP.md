@@ -221,6 +221,17 @@ no de FlowBot):
 El aspecto, el modelo y x1 son los que tenga el proyecto: FlowBot no los toca.
 Si quieres 9:16, cámbialo tú en el proyecto (o pon `FLOW_MCP_AGENT_SETTINGS=full`).
 
+**Referencias y paleta:** el personaje fijo es opcional (`use_character` en
+`project.json`). Si está activo se adjunta como `host`; las entre 5 y 10 imágenes
+de referencia (rango configurable con `FLOWBOT_MIN_REFERENCE_IMAGES` y
+`FLOWBOT_MAX_REFERENCE_IMAGES`) se adjuntan como `ref-1…N` para anclar estilo, paleta, iluminación y
+escenografía (lugares, objetos y elementos recurrentes). La subida va en una
+sola petición a `POST /api/upload_assets` (un único selector de archivos con
+`multiple`); si Flow o el selector no admiten el lote, flow-mcp reintenta solo
+las imágenes que falten una a una. Sin personaje no se envía `host` y cada
+escena decide qué referencias usar. El agente recibe la regla de mantener una
+paleta de colores similar en todas las imágenes.
+
 **Nombres y descarga:** el prompt principal pide que cada imagen se llame
 `scene-NN` con su número global de escena. Cuando el agente termina de generar,
 flow-mcp le envía en la misma sesión un segundo prompt en inglés para renombrar

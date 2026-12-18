@@ -26,6 +26,12 @@ VIDEO_PRESET = "veryfast"
 AUDIO_RATE = 48000
 AUDIO_CHANNELS = 2
 
+# Movimiento de cámara por escena: el zoom crece con los segundos de la imagen.
+ZOOM_RATE = 0.035        # zoom por segundo de la escena
+ZOOM_MIN = 0.04          # mínimo visible en escenas cortas
+ZOOM_MAX = 0.12          # tope para no marear en escenas largas
+ZOOM_MIN_SECONDS = 1.0   # por debajo, la imagen va quieta
+
 AUDIO_SAMPLE_RATE = 16000
 WHISPER_CHOICES = (
     ("tiny", "tiny · el más rápido"),
@@ -54,6 +60,9 @@ LLM_BASE_URL_ENV = "OPENAI_BASE_URL"
 LLM_API_KEY_ENV = "OPENAI_API_KEY"
 LLM_MODEL_ENV = "OPENAI_MODEL"
 SEO_KEYWORDS_MAX = 500
+MAX_CHANNEL_CHARS = 2000
+DEFAULT_MIN_REFERENCE_IMAGES = 5
+DEFAULT_MAX_REFERENCE_IMAGES = 10
 
 AUDIO_SUFFIXES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus", ".wma")
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
@@ -165,6 +174,34 @@ def flow_mcp_fresh_project() -> bool:
 def flow_mcp_style_refs() -> bool:
     """Adjunta las escenas de ejemplo al agente de Flow como ancla de estilo."""
     return _flag("FLOW_MCP_STYLE_REFS", True)
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def reference_limits() -> tuple[int, int]:
+    """Rango permitido de imágenes de referencia (mínimo, máximo).
+
+    Se puede cambiar por entorno (.env): FLOWBOT_MIN_REFERENCE_IMAGES y
+    FLOWBOT_MAX_REFERENCE_IMAGES. El mínimo nunca queda por encima del máximo.
+    """
+    minimum = _positive_int_env(
+        "FLOWBOT_MIN_REFERENCE_IMAGES", DEFAULT_MIN_REFERENCE_IMAGES
+    )
+    maximum = _positive_int_env(
+        "FLOWBOT_MAX_REFERENCE_IMAGES", DEFAULT_MAX_REFERENCE_IMAGES
+    )
+    if maximum < minimum:
+        maximum = minimum
+    return minimum, maximum
 
 
 # --------------------------------------------------------------- subtítulos

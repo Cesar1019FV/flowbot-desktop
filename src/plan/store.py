@@ -10,7 +10,8 @@ from typing import Any, Sequence
 
 import config
 from errors import PlanError
-from plan.models import MAX_STYLE_IMAGES, Project, Slot, Transcript
+from plan import channel
+from plan.models import Project, Seo, Slot, Transcript
 
 REFERENCE_STEM = "reference"
 STYLE_DIR = "styles"
@@ -125,8 +126,43 @@ def clear_reference(project: Project, invalidate: bool = True) -> None:
             pass
 
 
+def set_channel_prompt(
+    project: Project, text: str, invalidate: bool = True
+) -> bool:
+    """Guarda el brief del canal e invalida lo que dependía del anterior.
+
+    El brief entra en el guion, el patrón base, los prompts y el SEO; si cambia,
+    esas salidas se borran para que no se reutilicen textos del canal viejo.
+    Las imágenes ya generadas no se tocan.
+    """
+    value = channel.normalise(text)
+    changed = project.channel_prompt != value
+    project.channel_prompt = value
+    if changed and invalidate:
+        _invalidate_generated(project)
+        project.seo = Seo()
+    save(project)
+    return changed
+
+
+def set_character_enabled(
+    project: Project, enabled: bool, invalidate: bool = True
+) -> None:
+    """Activa o desactiva el personaje fijo sin borrar su imagen guardada.
+
+    El modo forma parte del patrón base y de los prompts; cambiarlo los invalida
+    para que no se reutilicen textos escritos con el modo anterior.
+    """
+    enabled = bool(enabled)
+    changed = project.use_character != enabled
+    project.use_character = enabled
+    if changed and invalidate:
+        _invalidate_generated(project)
+    save(project)
+
+
 def save_style_images(project: Project, sources: Sequence[Path]) -> list[Path]:
-    """Copia las escenas de ejemplo a `styles/` y guarda la lista en el proyecto.
+    """Copia las imágenes de referencia a `styles/` y guarda la lista.
 
     Los archivos que ya viven en `styles/` conservan su nombre: quitar
     `style-02` deja `style-01` y `style-03`, sin renumerar. Las imágenes
@@ -141,8 +177,12 @@ def save_style_images(project: Project, sources: Sequence[Path]) -> list[Path]:
             continue
         seen.add(key)
         unique.append(source)
-    if len(unique) > MAX_STYLE_IMAGES:
-        raise PlanError(f"como máximo se aceptan {MAX_STYLE_IMAGES} imágenes de estilo")
+    minimum, maximum = config.reference_limits()
+    if len(unique) < minimum or len(unique) > maximum:
+        raise PlanError(
+            f"se necesitan entre {minimum} y {maximum} imágenes de referencia "
+            f"(hay {len(unique)})"
+        )
 
     folder = project.work_dir / STYLE_DIR
     folder.mkdir(parents=True, exist_ok=True)

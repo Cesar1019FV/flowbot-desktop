@@ -13,8 +13,17 @@ from typing import Callable, Sequence
 
 from errors import LLMError, StopRequested
 from llm.base import LLM
-from plan.models import MAX_SHOT_SECONDS, MIN_SHOT_SECONDS, Beat, Project, Transcript, Word
-from plan.models import ZoneRule
+from plan import channel
+from plan.models import (
+    EFFECTS,
+    MAX_SHOT_SECONDS,
+    MIN_SHOT_SECONDS,
+    Beat,
+    Project,
+    Transcript,
+    Word,
+    ZoneRule,
+)
 
 Log = Callable[[str], None]
 Stop = Callable[[], bool]
@@ -28,6 +37,9 @@ FALLBACK_SECONDS = 2.5
 
 SHORT_KINDS = {"list", "number", "name", "hook", "detail"}
 LONG_KINDS = {"close", "quote"}
+
+SHORT_EFFECT_SECONDS = 1.5   # por debajo, el zoom se nota como un tirón
+MAX_EFFECT_RUN = 2           # como mucho dos escenas seguidas con el mismo zoom
 
 KINDS = (
     "hook",      # gancho de apertura
@@ -125,8 +137,16 @@ TIPOS (`kind`), elige el más cercano:
 hook, scene, action, list, number, name, question, answer, contrast, quote,
 detail, close.
 
-"why" es una razón breve en español (máximo 8 palabras); sirve para revisar el
-guion a ojo. No repitas la regla, di qué muestra la imagen.
+EFECTO DE CÁMARA (`effect`), elige uno por corte:
+- "zoom_in": acerca poco a poco al sujeto. Úsalo en ganchos, cifras, nombres,
+  detalles, preguntas o cuando la imagen tenga un sujeto claro que enseñar.
+- "zoom_out": empieza cerca y abre el plano. Úsalo al presentar un lugar,
+  cerrar una sección o una idea, y cuando la imagen necesite contexto.
+- "none": deja la imagen quieta. Úsalo en enumeraciones, acciones rápidas,
+  cortes de menos de 1.5 s y cuando el movimiento distraiga.
+- Varía: no repitas el mismo efecto más de dos veces seguidas y deja al menos
+  la mitad de las imágenes en "none". El efecto no cambia dónde empieza ni
+  acaba el corte; solo indica el movimiento de la imagen.
 
 ANTES DE RESPONDER, COMPRUEBA
 - ¿Cada idea tiene su imagen y ninguna imagen tiene dos ideas?
@@ -136,9 +156,10 @@ ANTES DE RESPONDER, COMPRUEBA
 - ¿Ninguna imagen pasa del máximo de su tramo y ninguna de los primeros 30 s
   pasa de 3 s?
 - ¿Cubriste todas las palabras de la ventana, en orden y sin huecos?
+- ¿Los efectos varían y al menos la mitad de las imágenes quedan en "none"?
 
 Devuelve SOLO JSON:
-{"beats": [{"from": 1, "to": 6, "kind": "hook", "why": "gancho inicial"}]}
+{"beats": [{"from": 1, "to": 6, "kind": "hook", "effect": "zoom_in"}]}
 """
 
 
@@ -194,10 +215,14 @@ def propose(
     result = normalise(beats, len(words))
     if not result:
         raise LLMError("la IA no devolvió cortes válidos")
+    result = _disperse(result, words)
+    zooms_in = sum(1 for beat in result if beat.effect == "zoom_in")
+    zooms_out = sum(1 for beat in result if beat.effect == "zoom_out")
     log(
         f"Guion IA: {len(result)} imágenes · "
         f"{sum(1 for beat in result if beat.kind == 'list')} de lista · "
-        f"{sum(1 for beat in result if beat.kind == 'number')} con cifra."
+        f"{sum(1 for beat in result if beat.kind == 'number')} con cifra · "
+        f"{zooms_in} zoom in · {zooms_out} zoom out."
     )
     return result
 
@@ -211,7 +236,8 @@ def _ask(
     log: Log,
 ) -> list[Beat]:
     payload = _payload(project, transcript, words, window)
-    data = llm.json(BEATS_SYSTEM, json.dumps(payload, ensure_ascii=False))
+    system = channel.with_brief(BEATS_SYSTEM, project, lang="es")
+    data = llm.json(system, json.dumps(payload, ensure_ascii=False))
     beats = parse(data, window)
     if not beats:
         raise LLMError("la respuesta no traía cortes legibles")
@@ -233,7 +259,7 @@ def _ask(
             ],
         }
         try:
-            data = llm.json(BEATS_SYSTEM, json.dumps(retry, ensure_ascii=False))
+            data = llm.json(system, json.dumps(retry, ensure_ascii=False))
             revised = parse(data, window)
             if revised and _violations(revised, words, project.zones) < bad:
                 beats = revised
@@ -308,7 +334,7 @@ def parse(data: object, window: Window) -> list[Beat]:
                 first=first,
                 last=last,
                 kind=kind,
-                why=" ".join(str(item.get("why", "")).split())[:80],
+                effect=_effect(item.get("effect")),
             )
         )
     return _trim(beats, window)
@@ -339,6 +365,62 @@ def _kind(value: object) -> str:
     return text if text in KINDS else "scene"
 
 
+_EFFECT_ALIASES = {
+    "zoom in": "zoom_in",
+    "zoom-in": "zoom_in",
+    "zoomin": "zoom_in",
+    "acercar": "zoom_in",
+    "acercamiento": "zoom_in",
+    "zoom out": "zoom_out",
+    "zoom-out": "zoom_out",
+    "zoomout": "zoom_out",
+    "alejar": "zoom_out",
+    "alejamiento": "zoom_out",
+    "nada": "none",
+    "ninguno": "none",
+    "ninguna": "none",
+    "quieto": "none",
+    "estatico": "none",
+    "estático": "none",
+    "static": "none",
+}
+
+
+def _effect(value: object) -> str:
+    """Normaliza el movimiento; cualquier valor raro deja la imagen quieta."""
+    text = " ".join(str(value or "").strip().lower().split())
+    text = _EFFECT_ALIASES.get(text, text)
+    return text if text in EFFECTS else "none"
+
+
+def _disperse(beats: Sequence[Beat], words: Sequence[Word]) -> list[Beat]:
+    """Evita zooms en escenas cortas y rachas del mismo movimiento.
+
+    La IA elige el efecto; el código comprueba los segundos reales y limita la
+    repetición para que el montaje no parezca un bucle.
+    """
+    result: list[Beat] = []
+    run_effect = ""
+    run = 0
+    for beat in beats:
+        seconds = words[beat.last].end - words[beat.first].start
+        effect = beat.effect if beat.effect in EFFECTS else "none"
+        if effect != "none" and seconds < SHORT_EFFECT_SECONDS:
+            effect = "none"
+
+        if effect == run_effect and effect != "none":
+            run += 1
+        else:
+            run_effect = effect
+            run = 1 if effect != "none" else 0
+        if effect != "none" and run > MAX_EFFECT_RUN:
+            effect = "none"
+            run_effect = ""
+            run = 0
+        result.append(Beat(beat.first, beat.last, beat.kind, effect))
+    return result
+
+
 def _trim(beats: list[Beat], window: Window) -> list[Beat]:
     """Quita solapes dentro de la ventana dejando los cortes en orden."""
     result: list[Beat] = []
@@ -348,7 +430,7 @@ def _trim(beats: list[Beat], window: Window) -> list[Beat]:
             continue
         start = max(cursor, beat.first)
         end = max(start, min(beat.last, window.last))
-        result.append(Beat(start, end, beat.kind, beat.why))
+        result.append(Beat(start, end, beat.kind, beat.effect))
         cursor = end + 1
         if cursor > window.last:
             break
@@ -363,7 +445,7 @@ def normalise(beats: Sequence[Beat], total: int) -> list[Beat]:
                 max(0, min(total - 1, beat.first)),
                 max(0, min(total - 1, beat.last)),
                 beat.kind,
-                beat.why,
+                beat.effect,
             )
             for beat in beats
         ),
@@ -380,8 +462,8 @@ def normalise(beats: Sequence[Beat], total: int) -> list[Beat]:
             if result and gap <= 8:
                 result[-1].last = first - 1
             else:
-                result.append(Beat(cursor, first - 1, "scene", ""))
-        result.append(Beat(first, max(first, beat.last), beat.kind, beat.why))
+                result.append(Beat(cursor, first - 1, "scene", "none"))
+        result.append(Beat(first, max(first, beat.last), beat.kind, beat.effect))
         cursor = result[-1].last + 1
         if cursor >= total:
             break
@@ -390,7 +472,7 @@ def normalise(beats: Sequence[Beat], total: int) -> list[Beat]:
         if result:
             result[-1].last = total - 1
         else:
-            result.append(Beat(0, total - 1, "scene", ""))
+            result.append(Beat(0, total - 1, "scene", "none"))
     return result
 
 
@@ -439,7 +521,7 @@ def _even(words: Sequence[Word], window: Window, seconds: float) -> list[Beat]:
             if words[end].end - words[start].start >= seconds and end > start:
                 break
             end += 1
-        beats.append(Beat(start, end, "scene", ""))
+        beats.append(Beat(start, end, "scene", "none"))
         start = end + 1
     return beats
 

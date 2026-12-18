@@ -66,8 +66,9 @@ class OutputPage(ttk.Frame):
         ttk.Label(
             files,
             text=(
-                "Vídeo: una sola pasada con los frames exactos del guion y el audio. "
-                "La barra de progreso y el registro muestran el avance."
+                "Vídeo: una sola pasada con los frames exactos del guion, el audio "
+                "y el zoom suave que pidió el guion para cada imagen. La barra de "
+                "progreso y el registro muestran el avance."
             ),
             style="Muted.TLabel",
             wraplength=880,
